@@ -74,6 +74,7 @@ export default function App() {
   const [msg, setMsg] = useState<{ text: string; err?: boolean }>({ text: '' })
   const [fontDelta, setFontDelta] = useState(() => Number(localStorage.getItem(FONT_KEY)) || 0)
   const [removals, setRemovals] = useState<rm.Removals>({})
+  const [status, setStatus] = useState<Record<string, main.RowStatus>>({}) // by worktree dir
   const [sidebarW, setSidebarW] = useState(() => sidebarWidth(Number(localStorage.getItem(SIDEBAR_KEY)) || 250))
   const [collapsed, setCollapsed] = useState(savedCollapsed)
   const [overrides, setOverrides] = useState(loadOverrides)
@@ -534,7 +535,9 @@ export default function App() {
       EventsOn('menu', (a: string) => live.current.dispatch(a)),
       EventsOn('open', (dir: string) => live.current.openWs(dir)),
       EventsOn('goto-tab', (dir: string, id: string) => live.current.goToTab(dir, id)),
+      EventsOn('status', (rows: main.RowStatus[]) => setStatus(byDir(rows))),
     ]
+    api.Status().then((rows) => setStatus(byDir(rows)))
     // Only a grove in the background notifies.
     api.SetFocused(document.hasFocus())
     const onBlur = () => api.SetFocused(false)
@@ -699,6 +702,7 @@ export default function App() {
     <div className="app" style={{ '--sidebar': `min(${sidebarW}px, 50vw)` } as React.CSSProperties}>
       <Sidebar
         snap={snap}
+        status={status}
         all={all}
         groups={grouped}
         filtered={filtered}
@@ -1433,3 +1437,6 @@ function ClaudeHooksRow() {
     </div>
   )
 }
+
+// byDir keys the backend's status rows by worktree dir.
+const byDir = (rows: main.RowStatus[] | null) => Object.fromEntries((rows ?? []).map((r) => [r.dir, r]))

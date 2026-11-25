@@ -304,6 +304,22 @@ export namespace main {
 	        this.detail = source["detail"];
 	    }
 	}
+	export class PRRef {
+	    number: number;
+	    state: string;
+	    url: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PRRef(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.number = source["number"];
+	        this.state = source["state"];
+	        this.url = source["url"];
+	    }
+	}
 	export class Pane {
 	    id: string;
 	    cmd: string;
@@ -385,6 +401,46 @@ export namespace main {
 	        this.path = source["path"];
 	        this.reason = source["reason"];
 	    }
+	}
+	export class RowStatus {
+	    dir: string;
+	    dirty: number;
+	    ahead: number;
+	    behind: number;
+	    base: string;
+	    pr?: PRRef;
+	
+	    static createFrom(source: any = {}) {
+	        return new RowStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dir = source["dir"];
+	        this.dirty = source["dirty"];
+	        this.ahead = source["ahead"];
+	        this.behind = source["behind"];
+	        this.base = source["base"];
+	        this.pr = this.convertValues(source["pr"], PRRef);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class Seed {
 	    prompt: string;

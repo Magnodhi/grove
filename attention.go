@@ -44,6 +44,7 @@ func (a *App) SetFocused(f bool) { a.att.focused.Store(f) }
 
 // alerted notifies that pane p's Claude finished or is waiting.
 func (a *App) alerted(p Pane, ws, dir string) {
+	a.refreshDir(dir) // its work is done: what it changed shows on its row
 	if a.att.focused.Load() || !wr.IsNotificationAvailable(a.ctx) {
 		return
 	}

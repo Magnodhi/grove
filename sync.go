@@ -499,6 +499,7 @@ func pushUpdate(dir, branch, base, kind string) error {
 
 // RunUpdate carries out the update planned at head, with strategy.
 func (a *App) RunUpdate(dir, head, strategy string) (UpdateResult, error) {
+	defer a.refreshDir(dir)
 	ws, base, err := a.worktreeAt(dir)
 	if err != nil {
 		return UpdateResult{}, err
@@ -508,6 +509,7 @@ func (a *App) RunUpdate(dir, head, strategy string) (UpdateResult, error) {
 
 // ContinueUpdate carries on the stopped rebase or merge at dir.
 func (a *App) ContinueUpdate(dir string) (UpdateResult, error) {
+	defer a.refreshDir(dir)
 	ws, _, err := a.worktreeAt(dir)
 	if err != nil {
 		return UpdateResult{}, err
@@ -516,10 +518,14 @@ func (a *App) ContinueUpdate(dir string) (UpdateResult, error) {
 }
 
 // AbortUpdate abandons the stopped rebase or merge at dir.
-func (a *App) AbortUpdate(dir string) error { return abortUpdate(dir) }
+func (a *App) AbortUpdate(dir string) error {
+	defer a.refreshDir(dir)
+	return abortUpdate(dir)
+}
 
 // PushUpdate pushes the worktree at dir's branch the way kind says.
 func (a *App) PushUpdate(dir, kind string) error {
+	defer a.refreshDir(dir)
 	ws, base, err := a.worktreeAt(dir)
 	if err != nil {
 		return err

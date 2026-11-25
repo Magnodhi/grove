@@ -74,6 +74,13 @@ func doctor() int {
 		fmt.Printf("[opt ] %-12s %s\n", "claude hooks", "not installed: Settings… (⌘,) ▸ Install, for the Claude marks")
 	}
 
+	// gh (optional: only needed for PR state in the sidebar and ⌘U)
+	if p, err := exec.LookPath("gh"); err == nil && exec.Command(p, "auth", "status").Run() == nil {
+		check("gh", p, true)
+	} else {
+		fmt.Printf("[opt ] %-12s %s\n", "gh", "not installed or not logged in: no PR state in the sidebar")
+	}
+
 	// keychain (optional: only needed to connect Linear)
 	switch runtime.GOOS {
 	case "darwin":

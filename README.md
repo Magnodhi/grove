@@ -162,6 +162,15 @@ edge to resize it (or Tab to the edge and use ←/→); grove remembers the widt
 Right-click a worktree to open it in an app or copy its branch or path, or press ⇧F10 in the worktree
 list for the highlighted one.
 
+After its branch, each worktree row shows where it stands: **~3** uncommitted
+files, **↑2** commits not pushed, **↓5** commits on the base you don't have, and
+its pull request: **#412 draft / open / approved / changes**, or **merged** (the
+row dims). Hover a part for what it means; click the PR to open it in the
+browser. Rows refresh when a Claude finishes, when grove regains focus, on ⌘R,
+after ⌘U, and every minute; grove fetches and asks GitHub every two. PR state
+needs the [GitHub CLI](https://cli.github.com) logged in (`gh auth login`);
+`grove doctor` checks it.
+
 Worktrees are listed under a header per repo, with manual `[[workspace]]` entries
 last under Other. Hover a repo's header (or Tab to it) for its **⋯** menu: **New
 worktree…** in that repo, **Collapse** / **Expand**, **Reveal in Finder** (**Open

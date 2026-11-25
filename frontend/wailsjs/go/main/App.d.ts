@@ -86,6 +86,8 @@ export function StartRepo(arg1:string,arg2:string,arg3:string,arg4:main.Seed):Pr
 
 export function State():Promise<main.Snapshot>;
 
+export function Status():Promise<Array<main.RowStatus>>;
+
 export function TabBusy(arg1:string):Promise<boolean>;
 
 export function TakeInitial():Promise<string>;

@@ -170,6 +170,10 @@ export function State() {
   return window['go']['main']['App']['State']();
 }
 
+export function Status() {
+  return window['go']['main']['App']['Status']();
+}
+
 export function TabBusy(arg1) {
   return window['go']['main']['App']['TabBusy'](arg1);
 }

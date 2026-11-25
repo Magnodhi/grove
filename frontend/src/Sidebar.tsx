@@ -1,11 +1,12 @@
 import { Fragment, useId, useRef, useState } from 'react'
 import type { main } from '../wailsjs/go/models'
-import { ClipboardSetText } from '../wailsjs/runtime/runtime'
+import { BrowserOpenURL, ClipboardSetText } from '../wailsjs/runtime/runtime'
 import { Menu, type MenuItem } from './Menu'
 import * as rm from './removal'
 import { projectKey, removeText, type Group } from './repos'
 import { projectNames, rowName } from './projects'
 import { key, startDrag } from './util'
+import { isMerged, statusParts } from './status'
 
 export type RemovalAction = 'force' | 'keep' | 'delete-branch' | 'dismiss'
 
@@ -51,6 +52,7 @@ export function Sidebar(props: {
   onSettings: (config: string) => void
   openItems: (w: main.WorkspaceInfo) => MenuItem[] // Open With…'s entries
   onAskRemove: (repoPath: string) => void
+  status: Record<string, main.RowStatus> // by worktree dir
   confirm: string | null // the repo whose Remove from window is being confirmed
   onConfirm: (remove: boolean) => void
   width: number
@@ -204,7 +206,10 @@ export function Sidebar(props: {
                   listFocused && filtered[cursor]?.dir === w.dir && 'cursor',
                   r && 'rm-' + r.kind,
                   r?.kind === 'done' && r.collapsing && 'collapsing',
+                  isMerged(props.status[w.dir]) && 'merged',
                 ]
+                // Removal and rebase/merge lines own the row; manual entries have no git.
+                const st = w.repoPath && !w.git && !r ? statusParts(props.status[w.dir]) : []
                 return (
                   <li
                     key={w.dir}
@@ -239,7 +244,12 @@ export function Sidebar(props: {
                         {project !== undefined ? rowName(w, project) : w.name}
                         {props.mains.has(w.dir) && <span className="tag-main">main</span>}
                       </span>
-                      {w.branch && <span className="branch">{w.branch}</span>}
+                      {(w.branch || st.length > 0) && (
+                        <span className="branch-line">
+                          {w.branch && <span className="branch">{w.branch}</span>}
+                          {st.length > 0 && <RowStatus parts={st} />}
+                        </span>
+                      )}
                       {w.git && <span className="rm-line busy">{w.git === 'merge' ? 'merging' : 'rebasing'}</span>}
                       {r?.kind === 'removing' && <span className="rm-line busy">Removing worktree…</span>}
                       {r?.kind === 'deleting' && <span className="rm-line busy">Deleting branch…</span>}
@@ -354,6 +364,35 @@ function RepoConfirm({ title, detail, onAnswer }: { title: string; detail: strin
 function RemovalMark({ r }: { r: rm.Removal }) {
   if (r.kind === 'removing' || r.kind === 'deleting') return <span className="spinner" aria-hidden="true" />
   return <i className="st-active" aria-hidden="true">✓</i>
+}
+
+// RowStatus is the row's status after its branch. The PR opens in the browser
+// without also opening the worktree.
+function RowStatus({ parts }: { parts: ReturnType<typeof statusParts> }) {
+  return (
+    <span className="row-status">
+      {parts.map((p) =>
+        p.url ? (
+          <button
+            key={p.cls}
+            className={p.cls}
+            title={p.title}
+            aria-label={p.title}
+            onClick={(e) => {
+              e.stopPropagation()
+              BrowserOpenURL(p.url!)
+            }}
+          >
+            {p.text}
+          </button>
+        ) : (
+          <span key={p.cls} className={p.cls} title={p.title}>
+            {p.text}
+          </span>
+        ),
+      )}
+    </span>
+  )
 }
 
 function Status({ w, active }: { w: main.WorkspaceInfo; active: boolean }) {

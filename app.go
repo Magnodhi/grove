@@ -56,6 +56,10 @@ type App struct {
 	menuNames []string // Go menu labels, to rebuild it on change
 	linKey    string   // the Linear API key, read from the keychain once
 	linName   string   // the Linear account's name, once known
+
+	stat   *refresher                  // row status refresh requests (status.go)
+	status map[string]RowStatus        // by worktree dir
+	prs    map[string]map[string]PRRef // repo path -> branch -> PR, from the last gh call
 }
 
 // addedRepo is another repo's config shown in this window. The window serves
@@ -121,7 +125,7 @@ type Snapshot struct {
 }
 
 func newApp(initial string, setup bool) *App {
-	a := &App{ready: make(chan struct{}), initial: initial, setup: setup}
+	a := &App{ready: make(chan struct{}), initial: initial, setup: setup, stat: newRefresher()}
 	cfg, err := loadConfig()
 	if err != nil {
 		a.cfgErr = err.Error()
@@ -292,6 +296,8 @@ func (a *App) startup(ctx context.Context) {
 	close(a.ready)
 	a.startAttention(ctx)
 	a.setMenu()
+	go a.runStatus(ctx, func(m map[string]RowStatus) { a.emit("status", statusRows(m)) })
+	a.stat.request(statusReq{all: true, remote: true})
 }
 
 // beforeClose confirms quitting while panes are running, since quitting stops
@@ -352,6 +358,7 @@ func (a *App) reload() {
 	a.mu.Unlock()
 	a.setMenu()
 	a.emit("changed")
+	a.stat.request(statusReq{all: true, remote: true})
 }
 
 // find returns the workspace whose dir (its key) or name is key. Names are only
