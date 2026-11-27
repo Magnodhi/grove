@@ -58,15 +58,15 @@ func TestWorkspaceFor(t *testing.T) {
 }
 
 func TestDefaultBase(t *testing.T) {
-	if got := defaultBase(Repo{Base: "origin/main"}); got != "origin/main" {
+	if got := defaultBase(Repo{Base: "origin/develop"}); got != "origin/develop" {
 		t.Errorf("explicit base: %q", got)
 	}
 	repo := gitRepo(t)
-	if got := defaultBase(Repo{Path: repo}); got != "origin/develop" {
+	if got := defaultBase(Repo{Path: repo}); got != "origin/main" {
 		t.Errorf("no origin/HEAD fallback: %q", got)
 	}
-	gitT(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	if got := defaultBase(Repo{Path: repo, Base: "  "}); got != "origin/main" {
+	gitT(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	if got := defaultBase(Repo{Path: repo, Base: "  "}); got != "origin/trunk" {
 		t.Errorf("blank base, remote's default branch: %q", got)
 	}
 }

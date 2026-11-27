@@ -95,13 +95,13 @@ func defaultBase(r Repo) string {
 }
 
 // remoteHead is the branch origin's HEAD names, the remote's default branch
-// (e.g. "origin/main"), else origin/develop.
+// (e.g. "origin/trunk"), else origin/main.
 func remoteHead(repoPath string) string {
 	out, err := exec.Command("git", "-C", repoPath, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").Output()
 	if b := strings.TrimSpace(string(out)); err == nil && b != "" {
 		return b
 	}
-	return "origin/develop"
+	return "origin/main"
 }
 
 // isRemote reports whether name is a configured git remote of the repo.

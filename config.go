@@ -32,7 +32,7 @@ type Repo struct {
 	Prefix       string   `toml:"prefix,omitempty" json:"prefix"` // optional name prefix, e.g. "android"
 	Panes        []string `toml:"panes,omitempty" json:"panes"`
 	WorktreeRoot string   `toml:"worktree_root,omitempty" json:"worktreeRoot"` // base dir for newly created worktrees
-	Base         string   `toml:"base,omitempty" json:"base"`                  // start-point for new branches, default "origin/develop"
+	Base         string   `toml:"base,omitempty" json:"base"`                  // start-point for new branches, default origin's HEAD, else "origin/main"
 	Setup        string   `toml:"setup,omitempty" json:"setup"`                // command run in the shell pane after creating a worktree
 	LinearLabels []string `toml:"linear_labels,omitempty" json:"linearLabels"` // Linear labels of this repo's issues, e.g. ["Android"]; default its name
 	OpenWith     []string `toml:"open_with,omitempty" json:"openWith"`         // apps to open a worktree in (Open With…): macOS app names, else commands with {dir}
