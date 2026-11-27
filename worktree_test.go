@@ -137,7 +137,7 @@ func TestRemoveDirtyThenForce(t *testing.T) {
 	writeT(t, filepath.Join(ws.Dir, "a.txt"), "changed")
 	writeT(t, filepath.Join(ws.Dir, "new.txt"), "new")
 
-	r := a.Remove(ws.Dir, false)
+	r := a.Remove(ws.Dir, false, false)
 	if r.Status != "dirty" || r.Reason != "2 uncommitted changes" {
 		t.Fatalf("dirty removal = %+v", r)
 	}
@@ -149,7 +149,7 @@ func TestRemoveDirtyThenForce(t *testing.T) {
 	}
 
 	// Forced, it goes; the branch has no commits of its own, so it goes too.
-	if r := a.Remove(ws.Dir, true); r.Status != "removed" || r.BranchKept != "" {
+	if r := a.Remove(ws.Dir, true, false); r.Status != "removed" || r.BranchKept != "" {
 		t.Fatalf("forced removal = %+v", r)
 	}
 	if fileExists(ws.Dir) || branchExists(repo, "wip") {
@@ -160,7 +160,7 @@ func TestRemoveDirtyThenForce(t *testing.T) {
 func TestRemoveCleanDeletesMergedBranch(t *testing.T) {
 	repo := gitRepo(t)
 	a, ws := addWorktree(t, repo, "done")
-	if r := a.Remove(ws.Dir, false); r.Status != "removed" || r.BranchKept != "" {
+	if r := a.Remove(ws.Dir, false, false); r.Status != "removed" || r.BranchKept != "" {
 		t.Fatalf("clean removal = %+v", r)
 	}
 	if fileExists(ws.Dir) || branchExists(repo, "done") {
@@ -175,7 +175,7 @@ func TestRemoveKeepsUnmergedBranch(t *testing.T) {
 	gitT(t, ws.Dir, "add", ".")
 	gitT(t, ws.Dir, "commit", "-qm", "work")
 
-	r := a.Remove(ws.Dir, false)
+	r := a.Remove(ws.Dir, false, false)
 	if r.Status != "removed" || r.BranchKept != "unmerged" {
 		t.Fatalf("removal = %+v, want removed with the branch kept unmerged", r)
 	}
@@ -194,11 +194,57 @@ func TestRemoveKeepsUnmergedBranch(t *testing.T) {
 	}
 }
 
+// commitIn commits a new file in dir.
+func commitIn(t *testing.T, dir, name string) {
+	t.Helper()
+	writeT(t, filepath.Join(dir, name), name)
+	gitT(t, dir, "add", ".")
+	gitT(t, dir, "commit", "-qm", name)
+}
+
+func TestRemoveDeletesUnmergedBranchWhenNothingLost(t *testing.T) {
+	// Pushed: every commit is on a remote-tracking branch.
+	repo := gitRepo(t)
+	a, ws := addWorktree(t, repo, "pushed")
+	commitIn(t, ws.Dir, "b.txt")
+	gitT(t, repo, "update-ref", "refs/remotes/origin/pushed", "refs/heads/pushed")
+	if r := a.Remove(ws.Dir, false, false); r.Status != "removed" || r.BranchKept != "" || branchExists(repo, "pushed") {
+		t.Fatalf("pushed branch: %+v, still there: %v", r, branchExists(repo, "pushed"))
+	}
+
+	// Squash-merged: the remote branch is gone, but its PR merged this tip.
+	a, ws = addWorktree(t, repo, "squashed")
+	commitIn(t, ws.Dir, "c.txt")
+	tip := branchTip(repo, "squashed")
+	a.prs = map[string]map[string]PRRef{repo: {"squashed": {Number: 1, State: "merged", HeadOID: tip}}}
+	if r := a.Remove(ws.Dir, false, false); r.Status != "removed" || r.BranchKept != "" || branchExists(repo, "squashed") {
+		t.Fatalf("merged PR: %+v, still there: %v", r, branchExists(repo, "squashed"))
+	}
+
+	// Merged PR, but a commit since then exists only here: kept.
+	a, ws = addWorktree(t, repo, "after")
+	commitIn(t, ws.Dir, "d.txt")
+	a.prs = map[string]map[string]PRRef{repo: {"after": {Number: 2, State: "merged", HeadOID: branchTip(repo, "after")}}}
+	commitIn(t, ws.Dir, "e.txt")
+	if r := a.Remove(ws.Dir, false, false); r.BranchKept != "unmerged" || !branchExists(repo, "after") {
+		t.Fatalf("commit after the merge: %+v, want the branch kept", r)
+	}
+}
+
+func TestRemoveWithBranchForceDeletes(t *testing.T) {
+	repo := gitRepo(t)
+	a, ws := addWorktree(t, repo, "local")
+	commitIn(t, ws.Dir, "b.txt")
+	if r := a.Remove(ws.Dir, false, true); r.Status != "removed" || r.BranchKept != "" || branchExists(repo, "local") {
+		t.Fatalf("with branch: %+v, still there: %v", r, branchExists(repo, "local"))
+	}
+}
+
 func TestRemoveFailureReason(t *testing.T) {
 	repo := gitRepo(t)
 	// The main worktree can't be removed, even forced.
 	a := &App{ws: []Workspace{{Name: "repo", Dir: repo, RepoPath: repo}}, sess: newSessions("", func(string, ...any) {})}
-	r := a.Remove(repo, true)
+	r := a.Remove(repo, true, false)
 	if r.Status != "failed" {
 		t.Fatalf("removing the main worktree = %+v", r)
 	}
@@ -216,14 +262,14 @@ func TestRemoveRefusedForAnotherReason(t *testing.T) {
 	repo := gitRepo(t)
 	writeT(t, filepath.Join(repo, "a.txt"), "changed")
 	a := &App{ws: []Workspace{{Name: "repo", Dir: repo, RepoPath: repo}}, sess: newSessions("", func(string, ...any) {})}
-	if r := a.Remove(repo, false); r.Status != "failed" || !strings.Contains(r.Reason, "is a main working tree") {
+	if r := a.Remove(repo, false, false); r.Status != "failed" || !strings.Contains(r.Reason, "is a main working tree") {
 		t.Errorf("removing the dirty main worktree = %+v", r)
 	}
 
 	a, ws := addWorktree(t, repo, "locked")
 	writeT(t, filepath.Join(ws.Dir, "a.txt"), "changed")
 	gitT(t, repo, "worktree", "lock", ws.Dir)
-	if r := a.Remove(ws.Dir, false); r.Status != "failed" || !strings.Contains(r.Reason, "locked working tree") {
+	if r := a.Remove(ws.Dir, false, false); r.Status != "failed" || !strings.Contains(r.Reason, "locked working tree") {
 		t.Errorf("removing a dirty locked worktree = %+v", r)
 	}
 	if !fileExists(ws.Dir) {
@@ -246,7 +292,7 @@ func TestRemoveWithSubmodules(t *testing.T) {
 		if name == "dirty" {
 			writeT(t, filepath.Join(ws.Dir, "a.txt"), "changed")
 		}
-		if r := a.Remove(ws.Dir, false); r.Status != want {
+		if r := a.Remove(ws.Dir, false, false); r.Status != want {
 			t.Errorf("%s: removal = %+v, want %s", name, r, want)
 		}
 	}

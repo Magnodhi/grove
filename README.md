@@ -140,9 +140,15 @@ with ⌘P then ⌘⌫ (or File ▸ Delete Worktree…). Dialogs take **Y / N**, 
 Esc; deleting needs an explicit **Y**. After that one confirm, a delete shows its
 progress in the worktree's own row, and several can run at once. If the worktree
 has uncommitted changes the row says how many and offers **Force remove** or
-**Keep**. Once it is removed, grove deletes its branch if it is merged; an
-unmerged branch is kept, and the row offers **Delete branch** (`git branch -D`,
-after a confirm) until you dismiss it.
+**Keep**. Once it is removed, grove deletes its branch if that loses nothing: it
+is merged, every commit is on a remote, or its PR was merged from its current
+tip (a squash merge). A branch with unpushed commits is kept, and the row offers
+**Delete branch** (`git branch -D`, after a confirm) until you dismiss it. To
+force-delete the branch whatever it holds, answer the delete confirm with **B**.
+A row waiting on you (**Delete branch** or **Force remove**) takes the list
+cursor, and ⌘⌫ there is its action, still confirmed with **Y**; ⌘W turns it
+down (**Dismiss** or **Keep**). Its wait pauses while the cursor is on it.
+Deleting from a pane, ⌘P takes you to it.
 
 New Worktree asks for an **intention** (the worktree dir name), a **branch** and a
 **base** (prefilled from config, autocompleted from the repo's branches). New

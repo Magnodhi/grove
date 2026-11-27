@@ -20,7 +20,9 @@ import { saveLayouts, startLayout } from './saved'
 // worktree names.
 // alt adds a third answer, e.g. "All 3"; Yes then reads yes (e.g. "Only this one").
 type Alt = { note: string; yes: string; alt: string }
-type Confirm = { kind: 'confirm'; title: string; detail?: string; danger?: boolean; alt?: Alt; resolve: (yes: boolean | 'alt') => void }
+// branch labels a B answer that also deletes the branch, e.g. "Delete + branch".
+type Answer = boolean | 'alt' | 'branch'
+type Confirm = { kind: 'confirm'; title: string; detail?: string; danger?: boolean; alt?: Alt; branch?: string; resolve: (yes: Answer) => void }
 type Modal =
   | { kind: 'new' | 'checkout'; repo: string }
   | { kind: 'settings'; config: string }
@@ -69,6 +71,7 @@ export default function App() {
   const [filter, setFilter] = useState('')
   const [cursor, setCursor] = useState(0)
   const [listFocused, setListFocused] = useState(false)
+  const [decide, setDecide] = useState<string | null>(null) // a row now waiting on a decision
   const [modal, setModal] = useState<Modal | null>(null)
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState<{ text: string; err?: boolean }>({ text: '' })
@@ -157,8 +160,8 @@ export default function App() {
     }
   }
 
-  const confirm = (title: string, detail?: string, danger?: boolean, alt?: Alt) =>
-    new Promise<boolean | 'alt'>((resolve) => setModal({ kind: 'confirm', title, detail, danger, alt, resolve }))
+  const confirm = (title: string, detail?: string, danger?: boolean, alt?: Alt, branch?: string) =>
+    new Promise<Answer>((resolve) => setModal({ kind: 'confirm', title, detail, danger, alt, branch, resolve }))
 
   // openWs starts the panes of the workspace at dir if needed and switches to it.
   async function openWs(dir: string) {
@@ -185,8 +188,11 @@ export default function App() {
     focusNow()
   }
 
+  // With nothing selected (the worktree you were in was just deleted) the cursor
+  // goes to a row waiting on a decision, so ⌘⌫ answers it.
   function focusList() {
-    const i = filtered.findIndex((w) => w.dir === selected)
+    let i = filtered.findIndex((w) => w.dir === selected)
+    if (i < 0) i = filtered.findIndex((w) => rm.dismissal(removals[w.dir]))
     setCursor(Math.max(0, i))
     filterRef.current?.focus()
     filterRef.current?.select()
@@ -217,47 +223,60 @@ export default function App() {
   // Removal reports in the worktree's own row, not the status bar, and doesn't
   // block other actions: several can run at once.
   // Work started across repos leaves a worktree of the same name in each, so
-  // deleting one offers to delete them all.
+  // deleting one offers to delete them all. The branch goes too when that loses
+  // nothing (Remove checks); B force-deletes it regardless, for every target.
   async function deleteWs(ws: main.WorkspaceInfo) {
     let targets = [ws]
+    let withBranch = false
+    const fromList = listFocused
     // A manual [[workspace]] isn't a worktree: Remove refuses it, in its row.
     if (ws.repoPath) {
       const sibs = rm.siblings(ws, all).filter((w) => rm.usable(removals[w.dir]))
       const alt = sibs.length ? { note: `Also in this window: ${sibs.map((w) => w.name).join(', ')}.`, yes: 'Only this one', alt: `All ${sibs.length + 1}` } : undefined
-      const answer = await confirm(`Delete worktree ${ws.name}?`, `Removes ${ws.dir} and stops its panes.`, true, alt)
+      const branch = ws.branch ? (sibs.length ? `All ${sibs.length + 1} + branches` : 'Delete + branch') : undefined
+      const detail = `Removes ${ws.dir} and stops its panes. Its branch goes too unless that would lose unpushed commits${branch ? '; B deletes it anyway' : ''}.`
+      const answer = await confirm(`Delete worktree ${ws.name}?`, detail, true, alt, branch)
       if (!answer) return
-      if (answer === 'alt') targets = [ws, ...sibs]
+      if (answer !== true) targets = [ws, ...sibs]
+      withBranch = answer === 'branch'
     }
-    setRemovals((rs) => targets.reduce((acc, w) => rm.start(acc, w, listed), rs))
-    await Promise.all(targets.map((w) => removeRow(w.dir, false)))
+    // Back to the list, cursor still on the row, so ⌘⌫ can answer what it asks next.
+    if (fromList) requestAnimationFrame(() => filterRef.current?.focus())
+    setRemovals((rs) => targets.reduce((acc, w) => rm.start(acc, w, listed, withBranch), rs))
+    await Promise.all(targets.map((w) => removeRow(w.dir, false, withBranch)))
   }
 
-  async function removeRow(dir: string, force: boolean) {
+  async function removeRow(dir: string, force: boolean, withBranch: boolean) {
     let res: main.RemoveResult
     try {
-      res = await api.Remove(dir, force)
+      res = await api.Remove(dir, force, withBranch)
     } catch (e) {
       res = { status: 'failed', reason: errText(e), detail: errText(e), branchKept: '', branchDetail: '' }
     }
     setRemovals((rs) => rm.result(rs, dir, res, Date.now()))
+    if (res.status !== 'removed' || res.branchKept) setDecide(dir) // its row now asks you something
     if (res.status === 'removed') await reload(false) // drop it from menus; its row stays until done
   }
 
   async function onRemoval(r: rm.Removal, action: RemovalAction) {
     const dir = r.ws.dir
+    const back = listFocused ? () => requestAnimationFrame(() => filterRef.current?.focus()) : () => {}
     switch (action) {
       case 'keep':
         return setRemovals((rs) => rm.keep(rs, dir))
       case 'dismiss':
         return setRemovals((rs) => rm.dismiss(rs, dir))
       case 'force':
-        if (!(await confirm(`Force remove ${r.ws.name}?`, 'Its uncommitted changes will be lost.', true))) return
+        if (!(await confirm(`Force remove ${r.ws.name}?`, 'Its uncommitted changes will be lost.', true))) return back()
+        back()
         setRemovals((rs) => rm.force(rs, dir))
-        return removeRow(dir, true)
+        return removeRow(dir, true, r.withBranch)
       case 'delete-branch': {
         const unmerged = r.kind === 'kept' && r.reason === 'unmerged'
         const detail = unmerged ? "It isn't merged, so its commits will be lost." : 'Commits only on this branch will be lost.'
-        if (!(await confirm(`Delete branch ${r.ws.branch}?`, detail, true))) return
+        const ok = await confirm(`Delete branch ${r.ws.branch}?`, detail, true)
+        back()
+        if (!ok) return
         setRemovals((rs) => rm.deleting(rs, r))
         let res: main.BranchResult
         try {
@@ -471,10 +490,20 @@ export default function App() {
           const r = document.querySelector(`.sidebar li[title="${CSS.escape(w.dir)}"]`)?.getBoundingClientRect()
           setOpenMenu({ w, at: r ? { x: r.left + 24, y: r.bottom } : { x: innerWidth / 2 - 100, y: 80 } })
         })
-      case 'close':
+      case 'close': {
+        // On a row waiting on you, ⌘W turns it down: Dismiss or Keep.
+        const r = ws && removals[ws.dir]
+        const d = rm.dismissal(r)
+        if (r && d) return onRemoval(r, d)
         return need(closeWs)
-      case 'delete':
+      }
+      case 'delete': {
+        // On a row waiting on you, ⌘⌫ is its action: Delete branch or Force remove.
+        const r = ws && removals[ws.dir]
+        const d = rm.decision(r)
+        if (r && d) return onRemoval(r, d)
         return need(deleteWs)
+      }
       case 'reload':
         return reload(true)
       case 'settings':
@@ -638,6 +667,28 @@ export default function App() {
     if (i >= 0) setCursor(i)
   }, [listed.map((w) => w.dir + ' ' + (member.get(w.dir) ?? '')).join('\n'), collapsed.join('\n'), repoConfirm?.path])
   useEffect(() => setCursor((c) => Math.min(c, Math.max(0, filtered.length - 1))), [filtered.length])
+
+  // A row that comes to wait on a decision takes the list cursor, unless you are
+  // typing elsewhere (a pane, a dialog): then ⌘P finds it (focusList).
+  useEffect(() => {
+    if (!decide) return
+    const i = filtered.findIndex((w) => w.dir === decide)
+    if (i < 0) return
+    setDecide(null)
+    const a = document.activeElement
+    if (modal || (a && a !== document.body && a !== filterRef.current)) return
+    setCursor(i)
+    filterRef.current?.focus()
+  }, [decide, filtered, modal])
+
+  // A kept branch's wait pauses while the list cursor is on its row.
+  const cursorDir = listFocused ? filtered[cursor]?.dir : undefined
+  const cursorKept = cursorDir !== undefined && removals[cursorDir]?.kind === 'kept'
+  useEffect(() => {
+    if (!cursorKept || !cursorDir) return
+    setRemovals((rs) => rm.hold(rs, cursorDir, true, Date.now()))
+    return () => setRemovals((rs) => rm.hold(rs, cursorDir, false, Date.now()))
+  }, [cursorDir, cursorKept])
 
   // Run removal rows' timers: "Removed." collapsing away, a kept branch's wait.
   useEffect(() => {
@@ -905,7 +956,7 @@ export default function App() {
 function ConfirmDialog({ m, close }: { m: Confirm; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => ref.current?.focus(), [])
-  const answer = (yes: boolean | 'alt') => {
+  const answer = (yes: Answer) => {
     close()
     m.resolve(yes)
   }
@@ -918,6 +969,9 @@ function ConfirmDialog({ m, close }: { m: Confirm; close: () => void }) {
     } else if (k === 'a' && m.alt) {
       e.preventDefault()
       answer('alt')
+    } else if (k === 'b' && m.branch) {
+      e.preventDefault()
+      answer('branch')
     } else if (k === 'n' || k === 'escape') {
       e.preventDefault()
       answer(false)
@@ -939,6 +993,11 @@ function ConfirmDialog({ m, close }: { m: Confirm; close: () => void }) {
           {m.alt && (
             <button className={m.danger ? 'danger' : 'primary'} onClick={() => answer('alt')}>
               {m.alt.alt} <kbd>A</kbd>
+            </button>
+          )}
+          {m.branch && (
+            <button className={m.danger ? 'danger' : 'primary'} onClick={() => answer('branch')}>
+              {m.branch} <kbd>B</kbd>
             </button>
           )}
         </div>

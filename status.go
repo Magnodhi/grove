@@ -18,6 +18,9 @@ type PRRef struct {
 	Number int    `json:"number"`
 	State  string `json:"state"` // "draft" | "open" | "approved" | "changes" | "merged"
 	URL    string `json:"url"`
+	// HeadOID is the commit the PR's branch was at: for a merged PR, what it
+	// merged. Not sent to the frontend.
+	HeadOID string `json:"-"`
 }
 
 // RowStatus is what a sidebar row shows about its worktree beside the branch.
@@ -79,13 +82,14 @@ func parsePRList(out []byte) map[string]PRRef {
 		IsDraft        bool
 		ReviewDecision string
 		URL            string
+		HeadRefOid     string
 	}
 	m := map[string]PRRef{}
 	if json.Unmarshal(out, &prs) != nil {
 		return m
 	}
 	for _, p := range prs {
-		r := PRRef{Number: p.Number, URL: p.URL}
+		r := PRRef{Number: p.Number, URL: p.URL, HeadOID: p.HeadRefOid}
 		switch {
 		case p.State == "MERGED":
 			r.State = "merged"
@@ -115,7 +119,7 @@ func parsePRList(out []byte) map[string]PRRef {
 // ponytail: newest 200 PRs; an older open PR loses its badge.
 var prList = func(repoPath string) ([]byte, error) {
 	return remote(repoPath, "gh", "pr", "list", "--state", "all", "--limit", "200",
-		"--json", "number,headRefName,state,isDraft,reviewDecision,url")
+		"--json", "number,headRefName,headRefOid,state,isDraft,reviewDecision,url")
 }
 
 // fetchRemote fetches the remote base lives on, so Behind can see new commits.

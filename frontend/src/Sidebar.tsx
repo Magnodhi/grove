@@ -261,10 +261,10 @@ export function Sidebar(props: {
                           </span>
                           <span className="rm-actions">
                             <button onClick={act(r, 'delete-branch')} aria-label={`Delete branch ${w.branch} of ${w.name}`}>
-                              Delete branch
+                              Delete branch <kbd>{key(snap, 'Delete Worktree…')}</kbd>
                             </button>
                             <button onClick={act(r, 'dismiss')} aria-label={`Dismiss ${w.name}`}>
-                              Dismiss
+                              Dismiss <kbd>{key(snap, 'Close Worktree')}</kbd>
                             </button>
                           </span>
                         </>
@@ -277,11 +277,11 @@ export function Sidebar(props: {
                           <span className="rm-actions">
                             {r.dirty && (
                               <button onClick={act(r, 'force')} aria-label={`Force remove ${w.name}`}>
-                                Force remove
+                                Force remove <kbd>{key(snap, 'Delete Worktree…')}</kbd>
                               </button>
                             )}
                             <button onClick={act(r, 'keep')} aria-label={`Keep worktree ${w.name}`}>
-                              Keep
+                              Keep <kbd>{key(snap, 'Close Worktree')}</kbd>
                             </button>
                           </span>
                         </>
@@ -327,7 +327,7 @@ export function Sidebar(props: {
 }
 
 // RepoConfirm stands in for a repo's group while taking it out of the window is
-// confirmed. It takes focus (Cancel, the safe answer); Escape cancels.
+// confirmed. It takes focus (Cancel, the safe answer); N or Escape cancels, Y removes.
 function RepoConfirm({ title, detail, onAnswer }: { title: string; detail: string; onAnswer: (remove: boolean) => void }) {
   const id = useId()
   return (
@@ -337,10 +337,12 @@ function RepoConfirm({ title, detail, onAnswer }: { title: string; detail: strin
       aria-labelledby={id + 'q'}
       aria-describedby={id + 'd'}
       onKeyDown={(e) => {
-        if (e.key !== 'Escape') return
+        if (e.metaKey || e.ctrlKey || e.altKey) return
+        const k = e.key.toLowerCase()
+        if (k !== 'escape' && k !== 'n' && k !== 'y') return
         e.preventDefault()
         e.stopPropagation()
-        onAnswer(false)
+        onAnswer(k === 'y')
       }}
     >
       <span className="rm-q" id={id + 'q'}>
@@ -351,10 +353,10 @@ function RepoConfirm({ title, detail, onAnswer }: { title: string; detail: strin
       </span>
       <span className="rm-actions">
         <button autoFocus onClick={() => onAnswer(false)}>
-          Cancel
+          Cancel <kbd>N</kbd>
         </button>
         <button className="danger" onClick={() => onAnswer(true)}>
-          Remove
+          Remove <kbd>Y</kbd>
         </button>
       </span>
     </li>

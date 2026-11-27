@@ -64,7 +64,7 @@ export function Reload():Promise<main.Snapshot>;
 
 export function ReloadConfig():Promise<main.Snapshot>;
 
-export function Remove(arg1:string,arg2:boolean):Promise<main.RemoveResult>;
+export function Remove(arg1:string,arg2:boolean,arg3:boolean):Promise<main.RemoveResult>;
 
 export function RemoveRepo(arg1:string):Promise<void>;
 

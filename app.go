@@ -642,10 +642,11 @@ type RemoveResult struct {
 // maxDirtyLines caps the uncommitted changes listed in a dirty removal's detail.
 const maxDirtyLines = 20
 
-// Remove removes the worktree at dir, stops its panes, then safely deletes its
-// branch (git branch -d). With uncommitted changes and !force it removes
+// Remove removes the worktree at dir, stops its panes, then deletes its branch:
+// with git branch -d, or -D when that would lose nothing (see nothingLost) or
+// withBranch asks for it. With uncommitted changes and !force it removes
 // nothing and reports "dirty". The list is not rescanned; the frontend reloads.
-func (a *App) Remove(dir string, force bool) RemoveResult {
+func (a *App) Remove(dir string, force, withBranch bool) RemoveResult {
 	ws, ok := a.find(dir)
 	if !ok {
 		return RemoveResult{Status: "failed", Reason: fmt.Sprintf("no workspace at %s", dir)}
@@ -676,9 +677,19 @@ func (a *App) Remove(dir string, force bool) RemoveResult {
 	if a.sess.isOpen(ws.Dir) {
 		_ = a.sess.close(ws.Dir)
 	}
+	a.mu.Lock()
+	var pr *PRRef
+	if p, ok := a.prs[ws.RepoPath][ws.Branch]; ok {
+		pr = &p
+	}
+	a.mu.Unlock()
 	r := RemoveResult{Status: "removed"}
 	a.gitMu.Lock()
-	r.BranchKept, r.BranchDetail = branchKept(removeBranch(ws.RepoPath, ws.Branch, false))
+	err = removeBranch(ws.RepoPath, ws.Branch, withBranch)
+	if errors.Is(err, errBranchUnmerged) && nothingLost(ws.RepoPath, ws.Branch, pr) {
+		err = removeBranch(ws.RepoPath, ws.Branch, true)
+	}
+	r.BranchKept, r.BranchDetail = branchKept(err)
 	a.gitMu.Unlock()
 	return r
 }

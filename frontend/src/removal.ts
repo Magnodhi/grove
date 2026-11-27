@@ -16,12 +16,13 @@ type State =
 
 // The worktree and the rows above it are kept so its row stays put after a
 // reload drops the worktree, until the row is dismissed or collapses. gone: a
-// shown snapshot no longer lists the worktree. Rows are keyed by the worktree's
-// dir, as two repos can have worktrees of the same name.
-export type Removal = State & { ws: main.WorkspaceInfo; above: string[]; gone: boolean }
+// shown snapshot no longer lists the worktree. withBranch: the branch is to be
+// force-deleted too, also by a Force remove after a dirty refusal. Rows are keyed
+// by the worktree's dir, as two repos can have worktrees of the same name.
+export type Removal = State & { ws: main.WorkspaceInfo; above: string[]; gone: boolean; withBranch: boolean }
 export type Removals = Record<string, Removal>
 
-const put = (rs: Removals, r: Removal, s: State): Removals => ({ ...rs, [r.ws.dir]: { ws: r.ws, above: r.above, gone: r.gone, ...s } })
+const put = (rs: Removals, r: Removal, s: State): Removals => ({ ...rs, [r.ws.dir]: { ws: r.ws, above: r.above, gone: r.gone, withBranch: r.withBranch, ...s } })
 const drop = (rs: Removals, dir: string): Removals => {
   const { [dir]: _, ...rest } = rs
   return rest
@@ -33,14 +34,23 @@ const kept = (reason: string, detail: string, now: number): State => ({ kind: 'k
 // or one that failed.
 export const usable = (r?: Removal) => !r || r.kind === 'failed'
 
+// decision is the row's ⌘⌫ action while it waits on you: delete a kept branch,
+// or force a removal refused for uncommitted changes. null otherwise.
+export const decision = (r?: Removal): 'delete-branch' | 'force' | null =>
+  r?.kind === 'kept' ? 'delete-branch' : r?.kind === 'failed' && r.dirty ? 'force' : null
+
+// dismissal is the row's ⌘W action: let a kept branch be, or give up on a
+// failed removal and keep the worktree. null when the row asks nothing.
+export const dismissal = (r?: Removal): 'dismiss' | 'keep' | null => (r?.kind === 'kept' ? 'dismiss' : r?.kind === 'failed' ? 'keep' : null)
+
 // inFlight is true while git is removing the worktree or deleting its branch.
 export const inFlight = (r?: Removal) => r?.kind === 'removing' || r?.kind === 'deleting'
 
 // start begins removing a worktree shown in listed. Its row remembers the rows
 // above it there; a retried removal keeps the place it had.
-export function start(rs: Removals, ws: main.WorkspaceInfo, listed: main.WorkspaceInfo[]): Removals {
+export function start(rs: Removals, ws: main.WorkspaceInfo, listed: main.WorkspaceInfo[], withBranch = false): Removals {
   const above = rs[ws.dir]?.above ?? listed.slice(0, Math.max(0, listed.findIndex((w) => w.dir === ws.dir))).map((w) => w.dir)
-  return { ...rs, [ws.dir]: { ws, above, gone: false, kind: 'removing' } }
+  return { ...rs, [ws.dir]: { ws, above, gone: false, withBranch, kind: 'removing' } }
 }
 
 // result applies Remove's answer. A row that is no longer removing (dismissed)

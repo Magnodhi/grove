@@ -13,7 +13,7 @@ test('a clean removal shows done, collapses, then goes', () => {
   assert.equal(rs.a.kind, 'removing')
   assert.equal(rm.usable(rs.a), false)
   rs = rm.result(rs, 'a', res('removed'), 1000)
-  assert.deepEqual(rs.a, { ws: rs.a.ws, above: [], gone: false, kind: 'done', until: 1000 + rm.DONE_MS, collapsing: false })
+  assert.deepEqual(rs.a, { ws: rs.a.ws, above: [], gone: false, withBranch: false, kind: 'done', until: 1000 + rm.DONE_MS, collapsing: false })
   assert.equal(rm.tick(rs, 1000 + rm.DONE_MS - 1), rs, 'nothing due yet')
   rs = rm.tick(rs, 1000 + rm.DONE_MS)
   assert.equal(rs.a.kind === 'done' && rs.a.collapsing, true)
@@ -67,7 +67,7 @@ test('delete branch after the row timed out behind the confirm brings it back', 
 
 test('a failed removal can be forced or kept', () => {
   const failed = rm.result(rm.start({}, ws('a'), []), 'a', res('dirty', { reason: '2 uncommitted changes', detail: 'fatal: …' }), 0)
-  assert.deepEqual(failed.a, { ws: failed.a.ws, above: [], gone: false, kind: 'failed', reason: '2 uncommitted changes', detail: 'fatal: …', dirty: true })
+  assert.deepEqual(failed.a, { ws: failed.a.ws, above: [], gone: false, withBranch: false, kind: 'failed', reason: '2 uncommitted changes', detail: 'fatal: …', dirty: true })
   assert.equal(rm.usable(failed.a), true, 'the worktree is still there')
   const other = rm.result(rm.start({}, ws('a'), []), 'a', res('failed', { reason: 'nope' }), 0)
   assert.equal(other.a.kind === 'failed' && other.a.dirty, false)
@@ -77,6 +77,10 @@ test('a failed removal can be forced or kept', () => {
   const removing = rm.force(failed, 'a')
   assert.equal(rm.keep(removing, 'a'), removing, 'keep only applies to a failure')
   assert.equal(rm.force(removing, 'a'), removing, 'force only applies to a failure')
+
+  // Delete + branch carries through a dirty refusal, so Force remove keeps it.
+  const withBranch = rm.result(rm.start({}, ws('a'), [], true), 'a', res('dirty'), 0)
+  assert.equal(rm.force(withBranch, 'a').a.withBranch, true)
 })
 
 test('a result for a row that was dismissed is ignored', () => {
@@ -169,4 +173,23 @@ test("siblings: the same folder name in other repos, never the repo's own or a m
     ['/w/ios/standby', '/w/api/standby/'],
   )
   assert.deepEqual(rm.siblings(at('/w/x/standby', ''), all), [])
+})
+
+test('a row waiting on you has a ⌘⌫ decision', () => {
+  const start = rm.start({}, ws('a'), [])
+  assert.equal(rm.decision(start.a), null, 'removing')
+  assert.equal(rm.decision(rm.result(start, 'a', res('removed', { branchKept: 'unmerged' }), 0).a), 'delete-branch')
+  assert.equal(rm.decision(rm.result(start, 'a', res('dirty'), 0).a), 'force')
+  assert.equal(rm.decision(rm.result(start, 'a', res('failed', { reason: 'nope' }), 0).a), null, 'nothing to force')
+  assert.equal(rm.decision(rm.result(start, 'a', res('removed'), 0).a), null, 'done')
+  assert.equal(rm.decision(undefined), null)
+})
+
+test('a row waiting on you has a ⌘W dismissal', () => {
+  const start = rm.start({}, ws('a'), [])
+  assert.equal(rm.dismissal(start.a), null, 'removing')
+  assert.equal(rm.dismissal(rm.result(start, 'a', res('removed', { branchKept: 'unmerged' }), 0).a), 'dismiss')
+  assert.equal(rm.dismissal(rm.result(start, 'a', res('dirty'), 0).a), 'keep')
+  assert.equal(rm.dismissal(rm.result(start, 'a', res('failed', { reason: 'nope' }), 0).a), 'keep')
+  assert.equal(rm.dismissal(rm.result(start, 'a', res('removed'), 0).a), null, 'done')
 })

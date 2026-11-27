@@ -19,7 +19,8 @@ func TestParsePRList(t *testing.T) {
 			d = "true"
 		}
 		return `{"number":` + strconv.Itoa(n) + `,"headRefName":"` + branch + `","state":"` + state +
-			`","isDraft":` + d + `,"reviewDecision":"` + decision + `","url":"u` + strconv.Itoa(n) + `"}`
+			`","isDraft":` + d + `,"reviewDecision":"` + decision + `","url":"u` + strconv.Itoa(n) +
+			`","headRefOid":"h` + strconv.Itoa(n) + `"}`
 	}
 	list := func(prs ...string) []byte {
 		s := "["
@@ -36,16 +37,16 @@ func TestParsePRList(t *testing.T) {
 		in   []byte
 		want map[string]PRRef
 	}{
-		{"draft", list(pr(1, "a", "OPEN", true, "")), map[string]PRRef{"a": {1, "draft", "u1"}}},
-		{"open, no decision", list(pr(1, "a", "OPEN", false, "")), map[string]PRRef{"a": {1, "open", "u1"}}},
-		{"open, review required", list(pr(1, "a", "OPEN", false, "REVIEW_REQUIRED")), map[string]PRRef{"a": {1, "open", "u1"}}},
-		{"approved", list(pr(1, "a", "OPEN", false, "APPROVED")), map[string]PRRef{"a": {1, "approved", "u1"}}},
-		{"changes", list(pr(1, "a", "OPEN", false, "CHANGES_REQUESTED")), map[string]PRRef{"a": {1, "changes", "u1"}}},
-		{"merged", list(pr(1, "a", "MERGED", false, "")), map[string]PRRef{"a": {1, "merged", "u1"}}},
+		{"draft", list(pr(1, "a", "OPEN", true, "")), map[string]PRRef{"a": {1, "draft", "u1", "h1"}}},
+		{"open, no decision", list(pr(1, "a", "OPEN", false, "")), map[string]PRRef{"a": {1, "open", "u1", "h1"}}},
+		{"open, review required", list(pr(1, "a", "OPEN", false, "REVIEW_REQUIRED")), map[string]PRRef{"a": {1, "open", "u1", "h1"}}},
+		{"approved", list(pr(1, "a", "OPEN", false, "APPROVED")), map[string]PRRef{"a": {1, "approved", "u1", "h1"}}},
+		{"changes", list(pr(1, "a", "OPEN", false, "CHANGES_REQUESTED")), map[string]PRRef{"a": {1, "changes", "u1", "h1"}}},
+		{"merged", list(pr(1, "a", "MERGED", false, "")), map[string]PRRef{"a": {1, "merged", "u1", "h1"}}},
 		{"closed is no PR", list(pr(1, "a", "CLOSED", false, "")), map[string]PRRef{}},
-		{"open beats merged", list(pr(5, "a", "MERGED", false, ""), pr(9, "a", "OPEN", false, "")), map[string]PRRef{"a": {9, "open", "u9"}}},
-		{"open beats merged, reversed", list(pr(9, "a", "OPEN", false, ""), pr(5, "a", "MERGED", false, "")), map[string]PRRef{"a": {9, "open", "u9"}}},
-		{"newer merged wins", list(pr(5, "a", "MERGED", false, ""), pr(7, "a", "MERGED", false, "")), map[string]PRRef{"a": {7, "merged", "u7"}}},
+		{"open beats merged", list(pr(5, "a", "MERGED", false, ""), pr(9, "a", "OPEN", false, "")), map[string]PRRef{"a": {9, "open", "u9", "h9"}}},
+		{"open beats merged, reversed", list(pr(9, "a", "OPEN", false, ""), pr(5, "a", "MERGED", false, "")), map[string]PRRef{"a": {9, "open", "u9", "h9"}}},
+		{"newer merged wins", list(pr(5, "a", "MERGED", false, ""), pr(7, "a", "MERGED", false, "")), map[string]PRRef{"a": {7, "merged", "u7", "h7"}}},
 		{"not json", []byte("not json"), map[string]PRRef{}},
 	} {
 		got := parsePRList(c.in)
@@ -166,7 +167,7 @@ func trunkBase(Workspace) string { return "origin/trunk" }
 
 func TestStatusForNoPROnBase(t *testing.T) {
 	clone, dir, ws := statusWs(t)
-	prs := map[string]map[string]PRRef{clone: {"trunk": {1, "open", "u1"}, "feat": {2, "approved", "u2"}}}
+	prs := map[string]map[string]PRRef{clone: {"trunk": {1, "open", "u1", ""}, "feat": {2, "approved", "u2", ""}}}
 	got := statusFor(ws, trunkBase, prs, nil, nil)
 	if got[clone].PR != nil {
 		t.Fatalf("base branch shows PR %+v", got[clone].PR)
@@ -219,7 +220,7 @@ func TestRemoteRefreshKeepsPRsOnError(t *testing.T) {
 			{Name: "b", Dir: b, Branch: "trunk", RepoPath: b},
 		},
 		stat: newRefresher(),
-		prs:  map[string]map[string]PRRef{a: {"x": {1, "open", "u1"}}},
+		prs:  map[string]map[string]PRRef{a: {"x": {1, "open", "u1", ""}}},
 	}
 	stubPRList(t, func(repo string) ([]byte, error) {
 		if repo == a {

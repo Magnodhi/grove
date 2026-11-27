@@ -126,8 +126,8 @@ export function ReloadConfig() {
   return window['go']['main']['App']['ReloadConfig']();
 }
 
-export function Remove(arg1, arg2) {
-  return window['go']['main']['App']['Remove'](arg1, arg2);
+export function Remove(arg1, arg2, arg3) {
+  return window['go']['main']['App']['Remove'](arg1, arg2, arg3);
 }
 
 export function RemoveRepo(arg1) {

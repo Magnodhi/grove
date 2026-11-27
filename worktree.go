@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -450,6 +451,35 @@ func removeBranch(repoPath, branch string, force bool) error {
 		return errBranchUnmerged
 	}
 	return err
+}
+
+// lostCommits counts branch's commits that no remote-tracking branch has: what
+// force-deleting it would lose. An error means it couldn't tell.
+func lostCommits(repoPath, branch string) (int, error) {
+	out, err := exec.Command("git", "-C", repoPath, "rev-list", "--count", "refs/heads/"+branch, "--not", "--remotes").Output()
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(out)))
+}
+
+// branchTip is the commit branch points at, or "" if it can't be read.
+func branchTip(repoPath, branch string) string {
+	out, err := exec.Command("git", "-C", repoPath, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// nothingLost reports whether force-deleting branch loses no work: every commit
+// is on a remote, or pr (its PR, nil if none) was merged from its current tip,
+// as a squash or rebase merge leaves it, with the remote branch since deleted.
+func nothingLost(repoPath, branch string, pr *PRRef) bool {
+	if n, err := lostCommits(repoPath, branch); err == nil && n == 0 {
+		return true
+	}
+	return pr != nil && pr.State == "merged" && pr.HeadOID != "" && pr.HeadOID == branchTip(repoPath, branch)
 }
 
 // branchKept says why removeBranch kept a branch: "" when it went, "unmerged",
