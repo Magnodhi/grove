@@ -333,17 +333,6 @@ A window also serves the sockets of the repos added to it.
 
 Quitting grove stops every pane, so it asks first while any are running.
 
-## Upgrading from the tmux version
-
-grove no longer uses tmux. After upgrading:
-
-- Remove the old tmux `@claude_state` hooks from `~/.claude/settings.json` and
-  add the [grove ones](#claude-code-status).
-- Existing `grove-*` tmux sessions keep running until you end them
-  (`tmux kill-session -t <name>`); grove won't reattach to them.
-- `grove open <name> -w` and `terminal` now open the worktree in an external
-  terminal (`{cmd}` / `{dir}`) rather than attaching tmux.
-
 ## Development
 
 ```sh

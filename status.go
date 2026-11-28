@@ -73,7 +73,7 @@ func onBase(branch, base string) bool {
 
 // parsePRList reads prList's JSON into the PR each branch shows: an open one
 // over a merged one, else the newest. A closed one is no PR.
-// ponytail: a reused branch name shows its old merged PR; compare headRefOid if that bites.
+// Known limitation: a reused branch name shows its old merged PR; compare headRefOid if that bites.
 func parsePRList(out []byte) map[string]PRRef {
 	var prs []struct {
 		Number         int
