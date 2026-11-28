@@ -28,7 +28,7 @@ jobs:
         env:
           # PAT with `repo` scope on Magnodhi/homebrew-tap (GITHUB_TOKEN cannot
           # push to a different repo).
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          TAP_TOKEN: ${{ secrets.MAGNODHI_HOMEBREW_TAP_GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           sha=$(shasum -a 256 grove-darwin-universal.zip | cut -d' ' -f1)
