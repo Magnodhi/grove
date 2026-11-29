@@ -10,6 +10,7 @@
     "name": "Magnodhi"
   },
   "info": {
+    "productVersion": "0.1.0",
     "productName": "grove",
     "comments": "A git-worktree switcher"
   }
