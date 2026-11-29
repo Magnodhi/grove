@@ -192,13 +192,20 @@ func claudeCmd(ws Workspace) string {
 	return "claude"
 }
 
-// seedArgs are the arguments that start Claude in plan mode on prompt, with
-// access to addDirs, and the env they read. The prompt is ticket text and shells
+// seedArgs are the arguments that start Claude on prompt in permission mode
+// mode ("" is auto; "default" passes no flag), with access to addDirs, and the
+// env they read. The prompt is ticket text and shells
 // quote differently (fish reads \' inside single quotes as an escape), so the
 // values travel in env and the command only names them, double-quoted, which
 // sh, bash, zsh and fish all expand to the value as one word.
-func seedArgs(prompt string, addDirs []string) (args string, env []string) {
-	parts := []string{"--permission-mode", "plan"}
+func seedArgs(prompt, mode string, addDirs []string) (args string, env []string) {
+	if mode == "" {
+		mode = "auto"
+	}
+	var parts []string
+	if mode != "default" {
+		parts = append(parts, "--permission-mode", mode)
+	}
 	for i, d := range addDirs {
 		k := fmt.Sprintf("GROVE_SEED_DIR_%d", i+1)
 		parts = append(parts, "--add-dir", `"$`+k+`"`)

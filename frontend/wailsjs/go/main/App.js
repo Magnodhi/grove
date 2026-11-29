@@ -14,6 +14,10 @@ export function AskClaude(arg1) {
   return window['go']['main']['App']['AskClaude'](arg1);
 }
 
+export function AskPrompt(arg1, arg2, arg3) {
+  return window['go']['main']['App']['AskPrompt'](arg1, arg2, arg3);
+}
+
 export function Branches(arg1) {
   return window['go']['main']['App']['Branches'](arg1);
 }

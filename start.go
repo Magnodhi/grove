@@ -92,6 +92,7 @@ func startWorktree(r Repo, branch, name string) (Workspace, RepoPlan, error) {
 // Seed starts the lead repo's Claude on a prompt; the zero Seed starts none.
 type Seed struct {
 	Prompt  string   `json:"prompt"`
+	Mode    string   `json:"mode"`    // permission mode; "" is auto
 	AddDirs []string `json:"addDirs"` // the other repos' worktrees
 }
 
@@ -108,6 +109,9 @@ func (a *App) PlanRepo(repoPath, branch, name string) (RepoPlan, error) {
 // worktree, its setup queued unless it already existed. The lead's seed loads
 // the other worktrees' CLAUDE.md and rules too, which --add-dir alone doesn't.
 func (a *App) StartRepo(repoPath, branch, name string, seed Seed) (string, error) {
+	if err := checkMode(seed.Mode); err != nil {
+		return "", err
+	}
 	r, err := a.repo(repoPath)
 	if err != nil {
 		return "", err
@@ -125,7 +129,7 @@ func (a *App) StartRepo(repoPath, branch, name string, seed Seed) (string, error
 		a.sess.ensure(ws, setup)
 		return ws.Dir, nil
 	}
-	args, env := seedArgs(seed.Prompt, seed.AddDirs)
+	args, env := seedArgs(seed.Prompt, seed.Mode, seed.AddDirs)
 	if len(seed.AddDirs) > 0 {
 		env = append(env, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1")
 	}

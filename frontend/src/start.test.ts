@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { main } from '../wailsjs/go/models'
-import { buildPrompt, clashes, defaultRepos, existingWorktree, latest, nextLead, repoIssue, slug, suggestBranch, suggestName, type Ticket } from './start.ts'
+import { buildPrompt, clashes, defaultRepos, existingWorktree, latest, nextLead, paletteEnter, repoIssue, slug, suggestBranch, suggestName, type Ticket } from './start.ts'
 
 const issue = {
   id: 'ENG-412',
@@ -36,8 +36,10 @@ const ios = { repo: 'ios', path: '/w/ios/eng-412', branch: 'f/ENG-412-let-people
 
 test('an issue in one repo', () => {
   assert.equal(
-    buildPrompt({ kind: 'issue', issue }, [api]),
-    `Plan the work for Linear issue ENG-412: Let people snooze
+    buildPrompt({ kind: 'issue', issue }, [api], 'Do it.'),
+    `Do it.
+
+Linear issue ENG-412: Let people snooze
 https://linear.app/acme/issue/ENG-412
 
 You're in the api worktree on branch f/ENG-412-let-people-snooze.
@@ -49,15 +51,15 @@ Pause pushes for a while.`,
 
 test('an issue across repos lists every worktree, the lead first', () => {
   assert.equal(
-    buildPrompt({ kind: 'issue', issue }, [api, ios]),
-    `Plan the work for Linear issue ENG-412: Let people snooze
+    buildPrompt({ kind: 'issue', issue }, [api, ios], 'Do it.'),
+    `Do it.
+
+Linear issue ENG-412: Let people snooze
 https://linear.app/acme/issue/ENG-412
 
 You're in the api worktree. The work spans 2 repos, each with a worktree on branch f/ENG-412-let-people-snooze:
 - api (here): /w/api/eng-412
 - ios: /w/ios/eng-412
-
-Plan across every repo before changing anything.
 
 ## Description
 Pause pushes for a while.`,
@@ -65,28 +67,28 @@ Pause pushes for a while.`,
 })
 
 test('an issue with no description has no empty heading', () => {
-  const p = buildPrompt({ kind: 'issue', issue: { ...issue, description: '' } as main.LinearIssue }, [api])
+  const p = buildPrompt({ kind: 'issue', issue: { ...issue, description: '' } as main.LinearIssue }, [api], 'Do it.')
   assert.ok(p.endsWith('on branch f/ENG-412-let-people-snooze.'), p)
 })
 
 test('a project lists all its issues, done ones without descriptions', () => {
   assert.equal(
-    buildPrompt({ kind: 'project', project }, [api, ios]),
-    `Make an end-to-end plan for the Linear project "Notification controls".
+    buildPrompt({ kind: 'project', project }, [api, ios], 'Do it.'),
+    `Do it.
+
+Linear project "Notification controls"
 https://linear.app/acme/project/nc
 
 You're in the api worktree. The work spans 2 repos, each with a worktree on branch f/ENG-412-let-people-snooze:
 - api (here): /w/api/eng-412
 - ios: /w/ios/eng-412
 
-Cover the whole stack: what changes in each repo, the contracts between them, and the order to ship in. Map each step to the issues below.
-
 ## Project
 Finer control.
 
 Snooze and quiet hours.
 
-## Issues (done ones are already shipped: build on them, don't plan them again)
+## Issues (done ones are already shipped: build on them)
 - ENG-412 Let people snooze [In Progress]
   Pause pushes for a while.
 - ENG-401 Store preferences [Done]
@@ -95,9 +97,14 @@ Snooze and quiet hours.
   )
 })
 
+test('the context never mentions a plan', () => {
+  assert.doesNotMatch(buildPrompt({ kind: 'issue', issue }, [api, ios], 'Do it.'), /\bplan/i)
+  assert.doesNotMatch(buildPrompt({ kind: 'project', project }, [api, ios], 'Do it.'), /\bplan/i)
+})
+
 test('an empty project has no empty headings', () => {
-  const p = buildPrompt({ kind: 'project', project: { ...project, description: '', content: '', issues: [] } as main.LinearProject }, [api])
-  assert.ok(p.endsWith('Map each step to the issues below.'), p)
+  const p = buildPrompt({ kind: 'project', project: { ...project, description: '', content: '', issues: [] } as main.LinearProject }, [api], 'Do it.')
+  assert.ok(p.endsWith('on branch f/ENG-412-let-people-snooze.'), p)
 })
 
 test('slugs and names', () => {
@@ -130,7 +137,7 @@ test('a project across repos on different branches names each branch and issue',
   const p = buildPrompt({ kind: 'project', project }, [
     { ...ios, issue: 'ENG-412' },
     { repo: 'api', path: '/w/api/nc', branch: 'f/ENG-420-profile-api', issue: 'ENG-420' },
-  ])
+  ], 'Do it.')
   assert.ok(
     p.includes(`each with its own worktree and branch:
 - ios (here): /w/ios/eng-412 on f/ENG-412-let-people-snooze (ENG-412)
@@ -180,4 +187,17 @@ test('only the latest request counts', () => {
   const b = s.next()
   assert.equal(s.current(a), false)
   assert.equal(s.current(b), true)
+})
+
+test('paletteEnter', () => {
+  const m = (o: Partial<{ meta: boolean; ctrl: boolean; shift: boolean }> = {}) => ({ meta: false, ctrl: false, shift: false, ...o })
+  const cases: [ReturnType<typeof m>, boolean, string][] = [
+    [m(), true, 'act'],
+    [m(), false, 'act'],
+    [m({ shift: true }), true, 'rerun'],
+    [m({ shift: true }), false, 'act'], // no worktree to run in: start work as ↩ does
+    [m({ meta: true }), true, 'open'],
+    [m({ ctrl: true, shift: true }), true, 'open'],
+  ]
+  for (const [mods, wt, want] of cases) assert.equal(paletteEnter(mods, wt), want, JSON.stringify([mods, wt]))
 })

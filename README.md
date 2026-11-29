@@ -92,7 +92,8 @@ tabs will close; its worktrees, branches and files stay on disk, so ⌘O adds it
 back. The window's own repo can't be removed: the window is tied to it.
 
 Opened from Finder, the Dock or Spotlight there is no repo to start in, so grove
-uses the global `~/.config/grove/workspaces.toml` if you have one, and otherwise
+uses the global `~/.config/grove/workspaces.toml` if you have one (a global file
+holding only `[[prompt]]` entries doesn't count), and otherwise
 offers **Open Repository… (⌘O)** to pick a repo folder. **Open Repository in New
 Window…** in the File menu opens (or switches to) another repo's own window.
 
@@ -230,7 +231,9 @@ shows whose key it is and disconnects it. grove only reads from Linear.
 With nothing typed, the palette lists the open issues assigned to you and the
 projects you lead or belong to; typing searches the workspace, and an identifier
 like `ENG-412` goes straight to that issue. An issue whose branch is already
-checked out says so, and ↩ goes to that worktree. ⌘↩ opens the pick in Linear.
+checked out says so, and ↩ goes to that worktree; **⇧↩** instead opens a small
+picker to run one of your start prompts there (see below). ⌘↩ opens the pick in
+Linear.
 
 Picking one opens **Start work**: tick the repos it touches and choose the
 **lead**. Each ticked repo gets a worktree of the same name on its own branch,
@@ -243,20 +246,40 @@ worktrees offers to delete the others of the same name too. A branch that exists
 the remote, is checked out; one already checked out in a worktree reuses it; and
 a folder in the way shows on the repo's row before anything is created. The
 other repos are created first, then the lead, whose Claude (its first Claude
-entry in `panes`) starts in plan mode with the ticket as its prompt and
-`--add-dir` for each other worktree, with
-`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` so their `CLAUDE.md` and rules
-load too. A project's prompt carries its description and all its issues, done
-ones marked, and asks for an end-to-end plan across the repos. Untick **Start
-Claude in plan mode** to just create the worktrees. grove remembers which repos
+entry in `panes`) starts with the prompt you picked and `--add-dir` for each
+other worktree, with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` so their
+`CLAUDE.md` and rules load too. Under your prompt grove adds the context it
+knows: where the worktrees are and the issue's description, or for a project its
+description and all its issues, done ones marked. grove remembers which repos
 you ticked.
+
+**Start prompts.** Start work lists the prompts for the lead repo (changing the
+lead changes the list) that fit the ticket: **1**–**9** pick one, **0** picks
+**Don't start Claude** (just create the worktrees), ↑/↓ move through the list
+(needed past nine prompts) and ↩ creates. Digits are ignored while you type in a
+branch or name field. The pick starts as the first prompt whose `labels` match
+one of the issue's labels (issues only, case-insensitive), else the one you
+picked last time, else the first. **Show the prompt** shows the text and the
+exact command, including `--permission-mode <mode>` (left out for `default`).
+Define prompts as `[[prompt]]` entries (see Configuration) or in Settings (⌘,).
+With none defined for a kind of ticket, grove offers a built-in **Work on it**
+(mode `auto`, text `Work on {ticket}.`).
+
+**Run a prompt on an existing worktree.** In the palette, ⇧↩ on an issue whose
+worktree already exists opens the same picker (no "don't start" row) for that
+worktree's repo. ↩ runs it: if Claude is running there the prompt is typed in for
+you to read and send (so the mode doesn't apply to an already-running Claude);
+otherwise Claude starts with the prompt and mode. Projects have no single
+worktree, so this is for issues only.
 
 ## Configuration
 
 `grove` loads a repo-local `.grove.toml` (searched upward to the repo root; linked
 worktrees use the main worktree's). If none is found it falls back to the global
 `~/.config/grove/workspaces.toml`, and with neither, the window asks to set the
-repo up (see [Quick start](#quick-start)).
+repo up (see [Quick start](#quick-start)). A global file that holds only
+`[[prompt]]` entries (no `[[repo]]` or `[[workspace]]`) is not used as that
+fallback; grove still reads its prompts for every repo.
 
 ```toml
 # Open a worktree in an external terminal (Open With… ⌘⇧O, `grove open <name> -w`).
@@ -279,6 +302,25 @@ setup         = "./scripts/bootstrap.sh"  # optional: run in the shell pane afte
 linear_labels = ["Backend"]               # optional: Linear labels of this repo's issues in a project (default: the repo's name)
 open_with     = ["Visual Studio Code", "Xcode"] # optional: Open With… (⌘⇧O). macOS: app names (`open -a`); Linux: commands, {dir} = the worktree ("code {dir}")
 
+# Start prompts: offered by Start from Linear… (⌘L). Here they apply to this file's
+# repos; in ~/.config/grove/workspaces.toml they apply to every repo, listed first.
+# A repo prompt with the same name (any case) replaces the global one in place.
+# [[prompt]]
+# name   = "Brainstorm & fix"   # shown in the picker; required, unique within the file
+# mode   = "auto"               # auto (default) | default | acceptEdits | plan | bypassPermissions
+#                               # (default adds no --permission-mode flag)
+# for    = "issue"              # issue | project | "" for both
+# labels = ["Bug"]              # optional: the default pick for issues with any of these labels
+# text   = '''
+# /brainstorming {ticket}. Investigate the cause and if you are 85% or more
+# confident you can fix it, implement the fix.
+# '''
+#   {id}      ENG-512, or the project's name
+#   {title}   the issue's title, or the project's name
+#   {url}     the issue's or project's URL
+#   {ticket}  Linear issue ENG-512: <title> (<url>) / Linear project "<name>" (<url>)
+#   anything else in braces is left as written
+
 # [[workspace]] = a manual one-off entry (not a git worktree, so not deletable).
 # [[workspace]]
 # name  = "notes"
@@ -292,14 +334,22 @@ tabs in a right pane, e.g. `["claude", "", "lazygit"]` is claude | zsh, lazygit;
 a single entry opens unsplit. When a tab's program exits its tab closes, and a
 worktree closes with its last tab.
 
-**Settings… (⌘,)** edits a config file in the app: `terminal`, the font and each
-`[[repo]]`'s settings. When the window shows several repos it has a picker for
-the file, starting at the selected worktree's. Saving applies at once: the font
-and `terminal` straight away, `panes` for worktrees opened after. It writes plain
-TOML, so the file's comments go; a repo's `path` and `[[workspace]]` entries are
-kept as they were but are edited by hand. It won't save over a file that changed
-since the dialog opened. Hand edits apply on **⌘R** (Reload Worktrees re-reads
-the config too).
+**Settings… (⌘,)** edits a config file in the app: `terminal`, the font, each
+`[[repo]]`'s settings and the file's start prompts (name, mode, for, labels and
+text; ⌘↩ saves from the text box). A picker chooses the file whenever there is
+more than one to edit: when the window shows several repos, or when **All of
+grove (prompts)** is offered. It starts on the selected worktree's file.
+
+**All of grove (prompts)** is the prompts in `~/.config/grove/workspaces.toml`,
+offered when no repo in the window uses that file. Saving creates it if needed
+and leaves its other settings alone. A broken global prompts file shows its
+error in Start work and Settings without blocking the window.
+
+Saving applies at once: the font and `terminal` straight away, `panes` for
+worktrees opened after. It writes plain TOML, so the file's comments go; a
+repo's `path` and `[[workspace]]` entries are kept as they were but are edited
+by hand. It won't save over a file that changed since the dialog opened. Hand
+edits apply on **⌘R** (Reload Worktrees re-reads the config too).
 
 Add tabs as you go: **⌘T** opens another Claude Code session in the worktree
 (your first Claude entry in `panes`, flags and all, else `claude`) and **⌘⇧T** a

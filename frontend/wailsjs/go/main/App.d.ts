@@ -8,6 +8,8 @@ export function AddRepo():Promise<main.AddedRepo>;
 
 export function AskClaude(arg1:string):Promise<string>;
 
+export function AskPrompt(arg1:string,arg2:string,arg3:string):Promise<string>;
+
 export function Branches(arg1:string):Promise<Array<string>>;
 
 export function Checkout(arg1:string,arg2:string,arg3:string):Promise<string>;

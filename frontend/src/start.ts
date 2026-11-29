@@ -14,7 +14,7 @@ export type Ticket = { kind: 'issue'; issue: main.LinearIssue } | { kind: 'proje
 export type Target = { repo: string; path: string; branch: string; issue?: string }
 
 const DONE = ['completed', 'canceled']
-const DESCRIPTION_MAX = 600 // per issue in a project prompt: enough to plan from, not a wall
+const DESCRIPTION_MAX = 600 // per issue in a project prompt: enough to work from, not a wall
 
 // defaultRepos is the set ticked last time that is still in the window, in the
 // window's order; else the current worktree's repo; else the first.
@@ -64,8 +64,9 @@ export function suggestName(t: Ticket): string {
   return t.kind === 'issue' ? t.issue.id.toLowerCase() : slug(t.project.name)
 }
 
-// buildPrompt is the lead Claude's first prompt; targets[0] is the lead.
-export function buildPrompt(t: Ticket, targets: Target[]): string {
+// buildPrompt is the lead Claude's first prompt; targets[0] is the lead. The
+// instruction (an expanded saved prompt) leads; the ticket and repos are its context.
+export function buildPrompt(t: Ticket, targets: Target[], instruction: string): string {
   const [lead, ...rest] = targets
   const shared = targets.every((r) => r.branch === lead?.branch)
   const line = (r: Target, here = '') => `- ${r.repo}${here}: ${r.path}` + (shared ? '' : ` on ${r.branch}`) + (!shared && r.issue ? ` (${r.issue})` : '')
@@ -81,18 +82,18 @@ export function buildPrompt(t: Ticket, targets: Target[]): string {
   const sections =
     t.kind === 'issue'
       ? [
-          `Plan the work for Linear issue ${t.issue.id}: ${t.issue.title}\n${t.issue.url}`,
+          instruction,
+          `Linear issue ${t.issue.id}: ${t.issue.title}\n${t.issue.url}`,
           where,
-          rest.length ? 'Plan across every repo before changing anything.' : '',
           t.issue.description ? `## Description\n${t.issue.description}` : '',
         ]
       : [
-          `Make an end-to-end plan for the Linear project "${t.project.name}".\n${t.project.url}`,
+          instruction,
+          `Linear project "${t.project.name}"\n${t.project.url}`,
           where,
-          'Cover the whole stack: what changes in each repo, the contracts between them, and the order to ship in. Map each step to the issues below.',
           t.project.description || t.project.content ? ['## Project', [t.project.description, t.project.content].filter(Boolean).join('\n\n')].join('\n') : '',
           t.project.issues?.length
-            ? ["## Issues (done ones are already shipped: build on them, don't plan them again)", ...t.project.issues.map(issueLine)].join('\n')
+            ? ["## Issues (done ones are already shipped: build on them)", ...t.project.issues.map(issueLine)].join('\n')
             : '',
         ]
   return sections.filter(Boolean).join('\n\n')
@@ -125,4 +126,12 @@ export function existingWorktree(branch: string, workspaces: main.WorkspaceInfo[
 export function latest() {
   let n = 0
   return { next: () => ++n, current: (id: number) => id === n }
+}
+
+// paletteEnter is what ↩ does on a palette row: ⌘↩ opens it in Linear, ⇧↩ on
+// an issue with a worktree picks a prompt to run there, else ↩ acts on the row
+// (goes to the worktree or starts work).
+export function paletteEnter(mods: { meta: boolean; ctrl: boolean; shift: boolean }, worktree: boolean): 'open' | 'rerun' | 'act' {
+  if (mods.meta || mods.ctrl) return 'open'
+  return mods.shift && worktree ? 'rerun' : 'act'
 }

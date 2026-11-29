@@ -5,6 +5,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -50,6 +51,8 @@ type App struct {
 	cfg       *Config     // own plus the added repos (see merged); replaced, never mutated
 	added     []addedRepo // other repos shown in this window
 	skipped   []string    // saved repos restoreRepos couldn't add, kept in the saved list
+	global    []Prompt    // [[prompt]]s of the global config file, offered in every repo
+	globalErr string      // the global file's prompts failed to load; global is the last good list
 	ws        []Workspace
 	initial   string   // workspace (name or dir) to select on first load
 	setup     bool     // queue initial's setup command: `grove new` made it
@@ -77,6 +80,8 @@ type RepoInfo struct {
 	Config string   `json:"config"` // its config file: removing the repo takes out all it lists
 	Labels []string `json:"labels"` // Linear labels that pick its issue in a project
 	Apps   []string `json:"apps"`   // open_with: what Open With… offers
+	// Prompts are the start prompts on offer here: the global ones, then the repo's own.
+	Prompts []Prompt `json:"prompts"`
 }
 
 // RepoInit is a repo with no config yet, as the setup prompt shows it: the
@@ -111,17 +116,19 @@ type WorkspaceInfo struct {
 
 // Snapshot is everything the frontend renders.
 type Snapshot struct {
-	Error      string          `json:"error"`  // config failed to load
-	Config     string          `json:"config"` // the window's own config file
-	Init       *RepoInit       `json:"init"`   // the window's repo has no config: ask to set it up
-	Workspaces []WorkspaceInfo `json:"workspaces"`
-	Repos      []RepoInfo      `json:"repos"`
-	CanCreate  bool            `json:"canCreate"` // a [[repo]] exists to create into
-	Terminal   bool            `json:"terminal"`  // `terminal` is configured
-	FontFamily string          `json:"fontFamily"`
-	FontSize   int             `json:"fontSize"`
-	Shortcuts  []ShortcutInfo  `json:"shortcuts"`
-	Version    string          `json:"version"`
+	Error        string          `json:"error"`        // config failed to load
+	Config       string          `json:"config"`       // the window's own config file
+	GlobalConfig string          `json:"globalConfig"` // the global config file, where global prompts live
+	GlobalError  string          `json:"globalError"`  // its prompts failed to load; not fatal, unlike Error
+	Init         *RepoInit       `json:"init"`         // the window's repo has no config: ask to set it up
+	Workspaces   []WorkspaceInfo `json:"workspaces"`
+	Repos        []RepoInfo      `json:"repos"`
+	CanCreate    bool            `json:"canCreate"` // a [[repo]] exists to create into
+	Terminal     bool            `json:"terminal"`  // `terminal` is configured
+	FontFamily   string          `json:"fontFamily"`
+	FontSize     int             `json:"fontSize"`
+	Shortcuts    []ShortcutInfo  `json:"shortcuts"`
+	Version      string          `json:"version"`
 }
 
 func newApp(initial string, setup bool) *App {
@@ -132,6 +139,7 @@ func newApp(initial string, setup bool) *App {
 		cfg = &Config{}
 	}
 	a.own, a.cfg = cfg, cfg
+	a.global, a.globalErr = loadGlobalPrompts(nil)
 	if cfg.Missing {
 		a.init = repoInit(cfg.Path)
 	}
@@ -236,10 +244,29 @@ func (a *App) restoreRepos() {
 	}
 }
 
+// loadGlobalPrompts reads the global file's prompts. If it fails, it keeps prev
+// and returns the error text, so a bad global file doesn't block the window.
+func loadGlobalPrompts(prev []Prompt) ([]Prompt, string) {
+	ps, err := readGlobalPrompts()
+	if err != nil {
+		return prev, err.Error()
+	}
+	return ps, ""
+}
+
 // reloadConfig re-reads the window's config files, so settings saved in the app
 // or edited by hand apply without a restart, and rescans. If one fails to load,
 // the window keeps the config it had.
 func (a *App) reloadConfig() error {
+	// The global prompts refresh even when a window config fails to load below.
+	a.mu.Lock()
+	prev := a.global
+	a.mu.Unlock()
+	global, globalErr := loadGlobalPrompts(prev)
+	a.mu.Lock()
+	a.global, a.globalErr = global, globalErr
+	a.mu.Unlock()
+
 	a.mu.Lock()
 	paths := []string{a.own.Path}
 	for _, r := range a.added {
@@ -271,7 +298,7 @@ func (a *App) reloadConfig() error {
 func (a *App) isConfig(path string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return path != "" && (path == a.own.Path || slices.ContainsFunc(a.added, func(r addedRepo) bool { return r.cfg.Path == path }))
+	return path != "" && (path == configPath() || path == a.own.Path || slices.ContainsFunc(a.added, func(r addedRepo) bool { return r.cfg.Path == path }))
 }
 
 // closeRepos stops serving the added repos' sockets, on quit.
@@ -434,6 +461,11 @@ func (a *App) State() Snapshot {
 	open, claude := a.sess.snapshot()
 	a.mu.Lock()
 	cfg, own := a.cfg, a.own
+	global, globalErr := a.global, a.globalErr
+	own2 := map[string][]Prompt{own.Path: own.Prompt}
+	for _, r := range a.added {
+		own2[r.cfg.Path] = r.cfg.Prompt
+	}
 	infos := make([]WorkspaceInfo, len(a.ws))
 	for i, ws := range a.ws {
 		infos[i] = WorkspaceInfo{
@@ -446,24 +478,26 @@ func (a *App) State() Snapshot {
 	repos := make([]RepoInfo, len(cfg.Repo))
 	for i, r := range cfg.Repo {
 		// merged puts the window's own repos first.
-		repos[i] = RepoInfo{Name: repoName(r), Path: expandPath(r.Path), Added: i >= len(own.Repo), Config: r.Config, Labels: r.LinearLabels, Apps: r.OpenWith}
+		repos[i] = RepoInfo{Name: repoName(r), Path: expandPath(r.Path), Added: i >= len(own.Repo), Config: r.Config, Labels: r.LinearLabels, Apps: r.OpenWith, Prompts: repoPrompts(global, r.Config, own2[r.Config])}
 	}
 	var init *RepoInit
 	if own.Missing {
 		init = a.init
 	}
 	return Snapshot{
-		Error:      a.cfgErr,
-		Config:     own.Path,
-		Init:       init,
-		Workspaces: infos,
-		Repos:      repos,
-		CanCreate:  len(cfg.Repo) > 0,
-		Terminal:   strings.TrimSpace(cfg.Terminal) != "",
-		FontFamily: cfg.FontFamily,
-		FontSize:   cfg.FontSize,
-		Shortcuts:  shortcutInfos(),
-		Version:    version,
+		Error:        a.cfgErr,
+		GlobalError:  globalErr,
+		Config:       own.Path,
+		GlobalConfig: configPath(),
+		Init:         init,
+		Workspaces:   infos,
+		Repos:        repos,
+		CanCreate:    len(cfg.Repo) > 0,
+		Terminal:     strings.TrimSpace(cfg.Terminal) != "",
+		FontFamily:   cfg.FontFamily,
+		FontSize:     cfg.FontSize,
+		Shortcuts:    shortcutInfos(),
+		Version:      version,
 	}
 }
 
@@ -494,7 +528,7 @@ func (a *App) Settings(path string) (SettingsFile, error) {
 		return SettingsFile{}, fmt.Errorf("%s is not a config file of this window", path)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil && !(path == configPath() && errors.Is(err, fs.ErrNotExist)) {
 		return SettingsFile{}, err
 	}
 	var cfg Config
@@ -511,7 +545,12 @@ func (a *App) SaveSettings(path string, cfg Config, version string) error {
 		return fmt.Errorf("%s is not a config file of this window", path)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) && path == configPath() {
+		// The global file is created by its first save.
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
 	if fileVersion(data) != version {
@@ -521,6 +560,13 @@ func (a *App) SaveSettings(path string, cfg Config, version string) error {
 	for i := range cfg.Repo {
 		cfg.Repo[i].LinearLabels = trimList(cfg.Repo[i].LinearLabels)
 		cfg.Repo[i].OpenWith = trimList(cfg.Repo[i].OpenWith)
+	}
+	for i := range cfg.Prompt {
+		cfg.Prompt[i].Name = strings.TrimSpace(cfg.Prompt[i].Name)
+		cfg.Prompt[i].Labels = trimList(cfg.Prompt[i].Labels)
+	}
+	if err := checkPrompts(cfg.Prompt, path); err != nil {
+		return err
 	}
 	if err := writeConfig(path, cfg); err != nil {
 		return err
@@ -745,6 +791,19 @@ func (a *App) OpenWith(dir, app string) error {
 		return fmt.Errorf("no workspace at %s", dir)
 	}
 	return openWith(app, ws.Dir)
+}
+
+// repoPrompts is the prompts on offer in a repo: the global ones merged with
+// those of the repo's config file, or just that file's when it is the global file.
+func repoPrompts(global []Prompt, config string, own []Prompt) []Prompt {
+	out := mergePrompts(global, own)
+	if config == configPath() {
+		out = own
+	}
+	if out == nil {
+		out = []Prompt{} // JSON [], not null
+	}
+	return out
 }
 
 // trimList drops the blanks from a comma-separated settings field and trims the rest.

@@ -358,8 +358,12 @@ func TestSaveSettings(t *testing.T) {
 	}
 	s.Config.FontSize = 15
 	s.Config.Repo[0].WorktreeRoot = "~/wt"
+	s.Config.Prompt = []Prompt{{Name: "  Fix it ", Mode: "auto", Text: "x"}}
 	if err := a.SaveSettings(own.Path, s.Config, s.Version); err != nil {
 		t.Fatal(err)
+	}
+	if got := a.config().Prompt; len(got) != 1 || got[0].Name != "Fix it" {
+		t.Errorf("prompt name not trimmed: %+v", got)
 	}
 	// Applied without a restart, and the rest of the file kept as written.
 	if c := a.config(); c.FontSize != 15 || c.Terminal != "kitty {cmd}" || c.Repo[0].WorktreeRoot != "~/wt" || c.Repo[0].Path != dir {
@@ -435,5 +439,142 @@ func TestQuitMessage(t *testing.T) {
 	}
 	if got := quitMessage(2, true); got != "2 worktrees are running. Quitting stops their panes, Claude conversations resume next launch." {
 		t.Errorf("got %q", got)
+	}
+}
+
+func promptNames(ps []Prompt) []string {
+	var out []string
+	for _, p := range ps {
+		out = append(out, p.Name)
+	}
+	return out
+}
+
+func TestRepoInfoPrompts(t *testing.T) {
+	home := shortHome(t)
+	os.MkdirAll(filepath.Dir(configPath()), 0o755)
+	writeT(t, configPath(), "[[prompt]]\nname = \"A\"\ntext = \"a\"\n[[prompt]]\nname = \"B\"\ntext = \"b\"\n")
+	own := groveConfig(t, filepath.Join(home, "a"), "[[repo]]\n[[prompt]]\nname = \"b\"\ntext = \"repo b\"\n[[prompt]]\nname = \"C\"\ntext = \"c\"\n")
+	a := newTestApp(own)
+	a.global, _ = readGlobalPrompts()
+	got := promptNames(a.State().Repos[0].Prompts)
+	if !slices.Equal(got, []string{"A", "b", "C"}) {
+		t.Fatalf("prompts = %v", got)
+	}
+	if a.State().GlobalConfig != configPath() {
+		t.Fatalf("GlobalConfig = %q", a.State().GlobalConfig)
+	}
+}
+
+func TestSaveGlobalPromptsCreatesFile(t *testing.T) {
+	home := shortHome(t)
+	own := groveConfig(t, filepath.Join(home, "a"), "[[repo]]\n")
+	a := newTestApp(own)
+	s, err := a.Settings(configPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Config.Prompt = []Prompt{{Name: "Review", Text: "review it", Labels: []string{" x ", ""}}}
+	if err := a.SaveSettings(configPath(), s.Config, s.Version); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := readGlobalPrompts()
+	if err != nil || len(ps) != 1 || ps[0].Name != "Review" || !slices.Equal(ps[0].Labels, []string{"x"}) {
+		t.Fatalf("read back %+v, %v", ps, err)
+	}
+	if got := promptNames(a.State().Repos[0].Prompts); !slices.Equal(got, []string{"Review"}) {
+		t.Fatalf("repo prompts = %v", got)
+	}
+}
+
+func TestSaveGlobalPromptsKeepsRest(t *testing.T) {
+	home := shortHome(t)
+	groveRepo(t, filepath.Join(home, "a"))
+	os.MkdirAll(filepath.Dir(configPath()), 0o755)
+	writeT(t, configPath(), "terminal = \"x\"\n[[workspace]]\nname = \"notes\"\ndir = \"~/notes\"\n")
+	own := groveConfig(t, filepath.Join(home, "b"), "[[repo]]\n")
+	a := newTestApp(own)
+	s, err := a.Settings(configPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Config.Prompt = append(s.Config.Prompt, Prompt{Name: "P", Text: "t"})
+	if err := a.SaveSettings(configPath(), s.Config, s.Version); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(configPath())
+	for _, want := range []string{`terminal = "x"`, `name = "notes"`, `name = "P"`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("file lacks %q:\n%s", want, data)
+		}
+	}
+}
+
+func TestSaveSettingsRejectsBadMode(t *testing.T) {
+	home := shortHome(t)
+	own := groveConfig(t, filepath.Join(home, "a"), "[[repo]]\n")
+	a := newTestApp(own)
+	s, err := a.Settings(own.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(own.Path)
+	s.Config.Prompt = []Prompt{{Name: "X", Mode: "yolo", Text: "t"}}
+	if err := a.SaveSettings(own.Path, s.Config, s.Version); err == nil {
+		t.Fatal("bad mode saved")
+	}
+	after, _ := os.ReadFile(own.Path)
+	if string(before) != string(after) {
+		t.Fatalf("file changed:\n%s", after)
+	}
+}
+
+func TestLoadGlobalPrompts(t *testing.T) {
+	shortHome(t)
+	prev := []Prompt{{Name: "old", Text: "o"}}
+	write := func(body string) {
+		os.MkdirAll(filepath.Dir(configPath()), 0o755)
+		writeT(t, configPath(), body)
+	}
+
+	// Missing: nothing, no error.
+	if ps, msg := loadGlobalPrompts(prev); ps != nil || msg != "" {
+		t.Errorf("missing file: %v, %q", ps, msg)
+	}
+	write("[[prompt]]\nname = \"A\"\ntext = \"a\"\n")
+	if ps, msg := loadGlobalPrompts(prev); msg != "" || !slices.Equal(promptNames(ps), []string{"A"}) {
+		t.Errorf("good file: %v, %q", ps, msg)
+	}
+	write("[[prompt]\nname =")
+	if ps, msg := loadGlobalPrompts(prev); msg == "" || !slices.Equal(promptNames(ps), []string{"old"}) {
+		t.Errorf("broken file: %v, %q", ps, msg)
+	}
+}
+
+func TestGlobalPromptsErrorIsNotFatal(t *testing.T) {
+	home := shortHome(t)
+	groveConfig(t, filepath.Join(home, "a"), "[[repo]]\n")
+	os.MkdirAll(filepath.Dir(configPath()), 0o755)
+	writeT(t, configPath(), "[[prompt]\nname =")
+	t.Chdir(filepath.Join(home, "a"))
+
+	a := newApp("", false)
+	if s := a.State(); s.Error != "" || s.GlobalError == "" {
+		t.Fatalf("newApp: Error %q, GlobalError %q", s.Error, s.GlobalError)
+	}
+	// Fixing the file clears it on reload; breaking it again keeps the good list.
+	writeT(t, configPath(), "[[prompt]]\nname = \"A\"\ntext = \"a\"\n")
+	if err := a.reloadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if s := a.State(); s.GlobalError != "" || len(a.global) != 1 {
+		t.Fatalf("after fix: %q, %v", s.GlobalError, a.global)
+	}
+	writeT(t, configPath(), "[[prompt]\nname =")
+	if err := a.reloadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if s := a.State(); s.Error != "" || s.GlobalError == "" || len(a.global) != 1 {
+		t.Fatalf("after break: Error %q, GlobalError %q, %v", s.Error, s.GlobalError, a.global)
 	}
 }

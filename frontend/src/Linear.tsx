@@ -12,6 +12,7 @@ import {
   LINEAR_NOT_CONNECTED,
   LINEAR_REJECTED,
   nextLead,
+  paletteEnter,
   repoIssue,
   REPOS_KEY,
   suggestBranch,
@@ -19,10 +20,12 @@ import {
   type Target,
   type Ticket,
 } from './start'
+import { defaultPrompt, expand, keepPick, modeOf, NO_CLAUDE, permissionFlag, pickerKey, PROMPT_KEY, promptsFor, rememberPick, rerunPick, rerunPrompt, stepPick } from './prompts'
 import { errText, keepFocus } from './util'
 
 const SECURITY_URL = 'https://linear.app/settings/account/security'
 const MOD = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+'
+const SHIFT = navigator.userAgent.includes('Mac') ? '⇧' : 'Shift+'
 
 // ConnectDialog asks for a personal API key; the backend checks it with Linear
 // before saving it to the keychain.
@@ -150,15 +153,17 @@ const hitURL = (h: Hit) => (h.kind === 'issue' ? h.issue.url : h.project.url)
 const shortDate = (d: string) => new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
 // SearchPalette lists the viewer's work, or what a query finds, and starts work
-// on a pick (or goes to the worktree an issue already has).
+// on a pick (or goes to the worktree an issue already has, or, with ⇧↩, runs a
+// prompt there).
 export function SearchPalette(props: {
   snap: main.Snapshot
   onPick: (t: Ticket) => void
   onGoTo: (dir: string) => void
+  onRerun: (ticket: Ticket, dir: string) => void
   onNeedConnect: (rejected: boolean) => void
   onClose: () => void
 }) {
-  const { snap, onPick, onGoTo, onNeedConnect, onClose } = props
+  const { snap, onPick, onGoTo, onRerun, onNeedConnect, onClose } = props
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<Scope>('all')
   const [results, setResults] = useState<main.LinearResults | null>(null)
@@ -229,13 +234,29 @@ export function SearchPalette(props: {
     }
   }
 
+  // rerun fetches the issue in full (its description goes into the prompt)
+  // for the prompt picker.
+  async function rerun(h: Hit) {
+    if (picking || h.kind !== 'issue' || !h.worktree) return
+    const dir = h.worktree.dir
+    setPicking(true)
+    try {
+      onRerun({ kind: 'issue', issue: await api.GetLinearIssue(h.issue.id) }, dir)
+    } catch (e) {
+      fail(e)
+      setPicking(false)
+    }
+  }
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       setCursor((c) => Math.max(0, Math.min(flat.length - 1, c + (e.key === 'ArrowDown' ? 1 : -1))))
     } else if (e.key === 'Enter' && cur) {
       e.preventDefault()
-      if (e.metaKey || e.ctrlKey) api.OpenURL(hitURL(cur))
+      const what = paletteEnter({ meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey }, cur.kind === 'issue' && !!cur.worktree)
+      if (what === 'open') api.OpenURL(hitURL(cur))
+      else if (what === 'rerun') rerun(cur)
       else act(cur)
     }
   }
@@ -321,7 +342,7 @@ export function SearchPalette(props: {
         </div>
         <footer>
           <span>
-            ↑↓ select · ↩ {cur?.kind === 'issue' && cur.worktree ? 'go to worktree' : 'start work'} · {MOD}↩ open in Linear · esc close
+            ↑↓ select · {cur?.kind === 'issue' && cur.worktree ? `↩ go to · ${SHIFT}↩ run a prompt` : '↩ start work'} · {MOD}↩ open in Linear · esc close
           </span>
           <span>{picking ? 'Opening…' : note}</span>
         </footer>
@@ -362,6 +383,117 @@ function ProjectGlyph() {
 const DONE = ['completed', 'canceled']
 const ACTION: Record<string, string> = { create: 'new branch', checkout: 'existing branch', reuse: 'existing worktree' }
 
+const lastPick = (): string | null => {
+  try {
+    return localStorage.getItem(PROMPT_KEY)
+  } catch {
+    return null
+  }
+}
+
+const save = (k: string, v: string) => {
+  try {
+    localStorage.setItem(k, v)
+  } catch {
+    // storage is a convenience: starting work must not fail on it
+  }
+}
+
+// PromptList is the start-prompt picker: 1–9 pick the first nine (the caller's
+// keydown handles digits, see pickerKey), 0 "don't start Claude", and ↑/↓ move
+// the pick while the list has focus.
+export function PromptList(props: { prompts: main.Prompt[]; pick: string; onPick: (name: string) => void; allowNone: boolean }) {
+  const { prompts, pick, onPick, allowNone } = props
+  const row = (name: string, key: string, label: string, detail: string) => (
+    <div key={name || '\0'} role="option" aria-selected={name === pick} className={'prompt-row' + (name === pick ? ' picked' : '')} onClick={() => onPick(name)}>
+      {key ? <kbd>{key}</kbd> : <span className="nokey" />}
+      <b>{label}</b>
+      <span className="detail">{detail}</span>
+    </div>
+  )
+  return (
+    <div
+      className="prompt-list"
+      role="listbox"
+      aria-label="Start prompt"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+        e.preventDefault()
+        onPick(stepPick(pick, prompts, allowNone, e.key === 'ArrowDown' ? 1 : -1))
+      }}
+    >
+      {prompts.map((p, i) => row(p.name, i < 9 ? String(i + 1) : '', p.name, [modeOf(p), (p.labels ?? []).join(', ')].filter(Boolean).join(' · ')))}
+      {allowNone && row(NO_CLAUDE, '0', "Don't start Claude", '')}
+    </div>
+  )
+}
+
+// PromptPicker picks a prompt to run in an issue's existing worktree: the
+// prompts of that worktree's repo, no "don't start" row. A running Claude gets
+// the prompt typed for the user to send, so its mode can't change.
+export function PromptPicker(props: {
+  ticket: Ticket
+  ws: main.WorkspaceInfo
+  repo: main.RepoInfo | undefined
+  running: boolean
+  onRun: (prompt: string, mode: string) => void
+  onCancel: () => void
+}) {
+  const { ticket, ws, repo, running, onRun, onCancel } = props
+  const list = promptsFor(ticket, repo?.prompts ?? [])
+  const [pick, setPick] = useState(() => rerunPick(ticket, repo?.prompts ?? [], lastPick()))
+  const formRef = useRef<HTMLFormElement>(null)
+  useEffect(() => formRef.current?.querySelector<HTMLElement>('.prompt-list')?.focus(), [])
+  const chosen = list.find((p) => p.name === pick) ?? list[0]
+  const run = () => onRun(rerunPrompt(ticket, ws, chosen), modeOf(chosen))
+
+  return (
+    <div className="overlay">
+      <form
+        ref={formRef}
+        className="dialog form rerun"
+        role="dialog"
+        aria-label="Run a prompt"
+        tabIndex={-1}
+        onBlur={keepFocus}
+        onSubmit={(e) => {
+          e.preventDefault()
+          run()
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            onCancel()
+            return
+          }
+          const t = e.target as HTMLElement
+          const act = pickerKey(e.key, { meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey }, { tag: t.tagName }, list, false)
+          if (!act) return
+          e.preventDefault()
+          if ('submit' in act) run()
+          else setPick(act.pick)
+        }}
+      >
+        <h2>Run a prompt on {ticket.kind === 'issue' ? ticket.issue.id : 'the project'}</h2>
+        <p className="hint">
+          In {ws.repo} · {ws.name} on {ws.branch}
+        </p>
+        <PromptList prompts={list} pick={pick} onPick={setPick} allowNone={false} />
+        {running && <p className="hint">Claude is running: the prompt is typed for you to send; its mode doesn't apply</p>}
+        <div className="buttons">
+          <button type="button" onClick={onCancel}>
+            Cancel <kbd>esc</kbd>
+          </button>
+          <button type="submit" className="primary">
+            Run <kbd>↩</kbd>
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
 const savedRepos = (): string[] => {
   try {
     const v = JSON.parse(localStorage.getItem(REPOS_KEY) ?? '[]')
@@ -385,7 +517,7 @@ type Row = { state: 'running' | 'done' | 'failed' | 'skipped'; dir?: string; err
 export function StartWork(props: { snap: main.Snapshot; ticket: Ticket; current: string; onDone: (leadDir: string, created: number) => void; onCancel: () => void }) {
   const { snap, ticket, onDone, onCancel } = props
   const repos = snap.repos ?? []
-  const repoOf = (p: string) => repos.find((r) => r.path === p) ?? { name: p, labels: [] }
+  const repoOf = (p: string) => repos.find((r) => r.path === p) ?? { name: p, labels: [], prompts: [] as main.Prompt[] }
   const nameOf = (p: string) => repoOf(p).name
   const [ticked, setTicked] = useState(() => defaultRepos(savedRepos(), repos, props.current))
   const [lead, setLead] = useState(() => nextLead(props.current, ticked))
@@ -393,7 +525,9 @@ export function StartWork(props: { snap: main.Snapshot; ticket: Ticket; current:
   const branchOf = (p: string) => edits[p] ?? suggestBranch(ticket, repoOf(p))
   const target = (p: string, path: string): Target => ({ repo: nameOf(p), path, branch: branchOf(p), issue: repoIssue(ticket, repoOf(p))?.id })
   const [name, setName] = useState(() => suggestName(ticket))
-  const [seed, setSeed] = useState(true)
+  const promptList = (l: string) => promptsFor(ticket, repoOf(l).prompts ?? [])
+  const firstPick = (l: string) => defaultPrompt(ticket, repoOf(l).prompts ?? [], lastPick())
+  const [pick, setPick] = useState(() => firstPick(lead))
   const [showPrompt, setShowPrompt] = useState(false)
   const [plans, setPlans] = useState<Record<string, main.RepoPlan>>({})
   const [planning, setPlanning] = useState(true)
@@ -401,6 +535,13 @@ export function StartWork(props: { snap: main.Snapshot; ticket: Ticket; current:
   const [phase, setPhase] = useState<'form' | 'creating'>('form')
   const [rows, setRows] = useState<Record<string, Row>>({})
   const seq = useRef(latest()).current
+  const formRef = useRef<HTMLFormElement>(null)
+
+  // Focus the prompt list so its keys work at once; the form while creating.
+  useEffect(() => {
+    const f = formRef.current
+    ;(f?.querySelector<HTMLElement>('.prompt-list') ?? f)?.focus()
+  }, [phase])
 
   // Plan each ticked repo once the fields settle, so conflicts show before anything is created.
   useEffect(() => {
@@ -426,7 +567,13 @@ export function StartWork(props: { snap: main.Snapshot; ticket: Ticket; current:
     return () => clearTimeout(t)
   }, [ticked, edits, name])
 
+  // A new lead, or a changed prompt list for it, keeps the pick if it is still listed.
+  const listed = promptList(lead).map((p) => p.name).join('\n')
+  useEffect(() => setPick((k) => keepPick(k, promptList(lead), firstPick(lead))), [lead, listed])
+
   const others = ticked.filter((p) => p !== lead)
+  const list = lead ? promptList(lead) : []
+  const chosen = pick === NO_CLAUDE ? undefined : list.find((p) => p.name === pick)
   const targets: Target[] = (lead ? [lead, ...others] : []).map((p) => target(p, plans[p]?.path ?? ''))
   const clash = clashes(targets)
   const problem = (p: string) => (plans[p]?.action === 'conflict' ? plans[p].reason : clash[nameOf(p)])
@@ -440,7 +587,7 @@ export function StartWork(props: { snap: main.Snapshot; ticket: Ticket; current:
 
   const runRepo = (p: string) => {
     setRows((r) => ({ ...r, [p]: { state: 'running' } }))
-    api.StartRepo(p, branchOf(p), name, { prompt: '', addDirs: [] }).then(
+    api.StartRepo(p, branchOf(p), name, { prompt: '', mode: '', addDirs: [] }).then(
       (dir) => setRows((r) => ({ ...r, [p]: { state: 'done', dir } })),
       (e) => setRows((r) => ({ ...r, [p]: { state: 'failed', err: errText(e) } })),
     )
@@ -450,12 +597,13 @@ export function StartWork(props: { snap: main.Snapshot; ticket: Ticket; current:
   useEffect(() => {
     if (phase !== 'creating' || rows[lead] || !others.every((p) => rows[p]?.state === 'done' || rows[p]?.state === 'skipped')) return
     const done = others.filter((p) => rows[p]?.state === 'done')
-    const s = seed
+    const s = chosen
       ? {
-          prompt: buildPrompt(ticket, [target(lead, plans[lead]?.path ?? ''), ...done.map((p) => target(p, rows[p].dir ?? ''))]),
+          prompt: buildPrompt(ticket, [target(lead, plans[lead]?.path ?? ''), ...done.map((p) => target(p, rows[p].dir ?? ''))], expand(chosen.text, ticket)),
+          mode: modeOf(chosen),
           addDirs: done.map((p) => rows[p].dir ?? ''),
         }
-      : { prompt: '', addDirs: [] }
+      : { prompt: '', mode: '', addDirs: [] }
     setRows((r) => ({ ...r, [lead]: { state: 'running' } }))
     api.StartRepo(lead, branchOf(lead), name, s).then(
       (dir) => onDone(dir, done.length + 1),
@@ -465,7 +613,8 @@ export function StartWork(props: { snap: main.Snapshot; ticket: Ticket; current:
 
   function create() {
     if (blocked) return
-    localStorage.setItem(REPOS_KEY, JSON.stringify(ticked))
+    save(REPOS_KEY, JSON.stringify(ticked))
+    if (rememberPick(ticket, repoOf(lead).prompts ?? [], pick)) save(PROMPT_KEY, pick)
     setPhase('creating')
     others.forEach(runRepo)
   }
@@ -481,12 +630,14 @@ export function StartWork(props: { snap: main.Snapshot; ticket: Ticket; current:
       : runRepo(p)
 
   const n = ticked.length
-  const prompt = buildPrompt(ticket, targets)
-  const command = ['claude --permission-mode plan', ...others.map((p) => '--add-dir ' + (plans[p]?.path ?? ''))].join(' \\\n  ')
+  const prompt = chosen ? buildPrompt(ticket, targets, expand(chosen.text, ticket)) : ''
+  const flag = chosen ? permissionFlag(chosen) : ''
+  const command = [['claude', flag].filter(Boolean).join(' '), ...others.map((p) => '--add-dir ' + (plans[p]?.path ?? ''))].join(' \\\n  ')
 
   return (
     <div className="overlay">
       <form
+        ref={formRef}
         className="dialog form start"
         role="dialog"
         tabIndex={-1}
@@ -495,7 +646,21 @@ export function StartWork(props: { snap: main.Snapshot; ticket: Ticket; current:
           e.preventDefault()
           if (phase === 'form') create()
         }}
-        onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), onCancel())}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            onCancel()
+            return
+          }
+          if (phase !== 'form' || !lead) return
+          const t = e.target as HTMLInputElement
+          const mods = { meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey }
+          const act = pickerKey(e.key, mods, { tag: t.tagName, type: t.type }, list, true)
+          if (!act) return
+          e.preventDefault()
+          if ('submit' in act) create()
+          else setPick(act.pick)
+        }}
       >
         <h2>{ticket.kind === 'issue' ? `Start work on ${ticket.issue.id}` : 'Start work on a project'}</h2>
         <TicketCard ticket={ticket} />
@@ -541,15 +706,16 @@ export function StartWork(props: { snap: main.Snapshot; ticket: Ticket; current:
               <input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
             </label>
             {lead && (
-              <label className="check">
-                <input type="checkbox" checked={seed} onChange={() => setSeed(!seed)} />
-                <span>
-                  Start Claude in plan mode in {nameOf(lead)}
-                  {n > 1 && ` with the other ${n === 2 ? 'worktree' : `${n - 1} worktrees`} added`}
+              <div className="prompt-pick">
+                <span className="prompt-head">
+                  Start Claude in {nameOf(lead)} with:
+                  {n > 1 && <small>the other {n === 2 ? 'worktree' : `${n - 1} worktrees`} added</small>}
                 </span>
-              </label>
+                <PromptList prompts={list} pick={pick} onPick={setPick} allowNone />
+                {snap.globalError && <p className="err">Global prompts: {snap.globalError}</p>}
+              </div>
             )}
-            {lead && seed && (
+            {lead && chosen && (
               <div className="prompt">
                 <button type="button" className="link" onClick={() => setShowPrompt(!showPrompt)} aria-expanded={showPrompt}>
                   {showPrompt ? '▾ Hide the prompt' : '▸ Show the prompt'}
@@ -658,7 +824,7 @@ function TicketCard({ ticket }: { ticket: Ticket }) {
       {p.description && <p className="ticket-desc">{p.description}</p>}
       {issues.length > 0 && (
         <div className="ticket-issues">
-          <span className="hint">All {issues.length} issues go into the plan, done ones marked so Claude doesn't plan them again</span>
+          <span className="hint">All {issues.length} issues go into the prompt, done ones marked</span>
           {issues.map((i) => (
             <div key={i.id} className={DONE.includes(i.stateType) ? 'done' : ''}>
               <span className="id">{i.id}</span>

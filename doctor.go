@@ -34,7 +34,10 @@ func doctor() int {
 	if isLocal {
 		scope = "local"
 	}
-	check("config", fmt.Sprintf("%s (%s)", cfgPath, scope), fileExists(cfgPath))
+	if !isLocal && fileExists(cfgPath) && promptsOnly(cfgPath) {
+		scope = "global, holds only prompts: not a workspace config"
+	}
+	check("config", fmt.Sprintf("%s (%s)", cfgPath, scope), usableConfig(cfgPath, isLocal))
 
 	cfg, err := loadConfig()
 	if err != nil {

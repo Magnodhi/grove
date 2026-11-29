@@ -86,12 +86,12 @@ func TestStartRepo(t *testing.T) {
 	a := newTestApp(&Config{Repo: []Repo{r}})
 
 	// The lead: seeded, with the other repos' instructions loaded.
-	dir, err := a.StartRepo(r.Path, "stu/lead", "lead", Seed{Prompt: "plan it", AddDirs: []string{"/other"}})
+	dir, err := a.StartRepo(r.Path, "stu/lead", "lead", Seed{Prompt: "plan it", Mode: "auto", AddDirs: []string{"/other"}})
 	if err != nil || dir != realPath(filepath.Join(root, "lead")) {
 		t.Fatalf("StartRepo = %q, %v", dir, err)
 	}
 	ps := a.sess.open[dir]
-	args, env := seedArgs("plan it", []string{"/other"})
+	args, env := seedArgs("plan it", "auto", []string{"/other"})
 	if ps[0].args != args || !slices.Equal(ps[0].env, append(env, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1")) || ps[1].setup != "make setup" {
 		t.Errorf("lead panes: args %q env %q setup %q", ps[0].args, ps[0].env, ps[1].setup)
 	}
@@ -105,10 +105,44 @@ func TestStartRepo(t *testing.T) {
 	if env := a.sess.open[dir][0].env; slices.Contains(env, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1") {
 		t.Errorf("solo lead env = %q", env)
 	}
+	// An unknown mode would reach the shell: refused before anything starts.
+	if dir, err := a.StartRepo(r.Path, "stu/bad", "bad", Seed{Prompt: "p", Mode: "plan; touch x"}); err == nil || dir != "" || len(a.sess.open[realPath(filepath.Join(root, "bad"))]) != 0 {
+		t.Errorf("bad mode: %q, %v", dir, err)
+	} else if _, serr := os.Stat(filepath.Join(root, "bad")); serr == nil {
+		t.Error("bad mode created a worktree")
+	}
 	if p, err := a.PlanRepo(r.Path, "stu/lead", "x"); err != nil || p.Action != "reuse" {
 		t.Errorf("PlanRepo = %+v, %v", p, err)
 	}
 	if !slices.ContainsFunc(shortcutInfos(), func(s ShortcutInfo) bool { return s.Label == "Start Work from Linear" }) {
 		t.Error("no Start Work from Linear shortcut")
+	}
+}
+
+func TestAskPrompt(t *testing.T) {
+	_, r, root := startRepo(t)
+	r.Panes = []string{"claude", ""}
+	a := newTestApp(&Config{Repo: []Repo{r}})
+	if _, err := a.StartRepo(r.Path, "stu/lead", "lead", Seed{}); err != nil {
+		t.Fatal(err)
+	}
+	dir := realPath(filepath.Join(root, "lead"))
+	// Delete the pre-opened panes so the workspace is not open.
+	delete(a.sess.open, dir)
+	if id, err := a.AskPrompt(dir, "p", "auto"); err != nil || id == "" {
+		t.Fatalf("AskPrompt = %q, %v", id, err)
+	}
+	args, _ := seedArgs("p", "auto", nil)
+	if got := a.sess.open[dir][0].args; got != args {
+		t.Errorf("claude pane args = %q, want %q", got, args)
+	}
+	if env := a.sess.open[dir][0].env; !slices.Contains(env, "GROVE_SEED_PROMPT=p") {
+		t.Errorf("claude pane env = %q", env)
+	}
+	if _, err := a.AskPrompt(dir, "p", "x"); err == nil {
+		t.Error("unknown mode: no error")
+	}
+	if _, err := a.AskPrompt("/nowhere", "p", "auto"); err == nil {
+		t.Error("unknown dir: no error")
 	}
 }

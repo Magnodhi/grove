@@ -549,3 +549,17 @@ func (a *App) AskClaude(dir string) (string, error) {
 	args, env := `"$GROVE_SEED_PROMPT"`, []string{"GROVE_SEED_PROMPT=" + p.Prompt}
 	return a.sess.ask(ws, args, env, p.Prompt), nil
 }
+
+// AskPrompt puts prompt to the Claude of the workspace at dir, started in
+// permission mode mode, and returns the pane's id.
+func (a *App) AskPrompt(dir, prompt, mode string) (string, error) {
+	if err := checkMode(mode); err != nil {
+		return "", err
+	}
+	ws, ok := a.find(dir)
+	if !ok {
+		return "", fmt.Errorf("no workspace at %s", dir)
+	}
+	args, env := seedArgs(prompt, mode, nil)
+	return a.sess.ask(ws, args, env, prompt), nil
+}

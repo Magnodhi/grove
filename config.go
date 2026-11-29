@@ -39,6 +39,96 @@ type Repo struct {
 	Config       string   `toml:"-" json:"-"`                                  // path of the config file it came from
 }
 
+// Prompt is a saved prompt for starting work. Mode is a Claude permission mode
+// (empty = auto); For limits it to "issue" or "project" starts (empty = both);
+// Labels limit it to issues carrying one of them (empty = any).
+type Prompt struct {
+	Name   string   `toml:"name" json:"name"`
+	Mode   string   `toml:"mode,omitempty" json:"mode"`
+	For    string   `toml:"for,omitempty" json:"for"`
+	Labels []string `toml:"labels,omitempty" json:"labels"`
+	Text   string   `toml:"text" json:"text"`
+}
+
+// validModes are the permission modes a prompt may name; empty means auto.
+var validModes = []string{"auto", "default", "acceptEdits", "plan", "bypassPermissions"}
+
+// checkMode rejects a permission mode seedArgs would splice into a shell command
+// that isn't one of validModes; empty means auto.
+func checkMode(mode string) error {
+	if mode != "" && !slices.Contains(validModes, mode) {
+		return fmt.Errorf("unknown permission mode %q", mode)
+	}
+	return nil
+}
+
+// checkPrompts rejects a prompt with no name, two prompts in one file with the
+// same name (case-insensitive: the pickers key by name, so the second could
+// never be picked), and an unknown mode or for. Errors name the file. A name
+// shared with another file's prompt is fine: that is an override.
+func checkPrompts(ps []Prompt, path string) error {
+	seen := map[string]bool{}
+	for i, p := range ps {
+		name := strings.TrimSpace(p.Name)
+		if name == "" {
+			return fmt.Errorf("prompt %d in %s has no name", i+1, path)
+		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			return fmt.Errorf("two prompts named %q in %s", name, path)
+		}
+		seen[key] = true
+		if p.Mode != "" && !slices.Contains(validModes, p.Mode) {
+			return fmt.Errorf("%s: prompt %q: mode %q is not one of %s", path, p.Name, p.Mode, strings.Join(validModes, ", "))
+		}
+		if !slices.Contains([]string{"", "issue", "project"}, p.For) {
+			return fmt.Errorf("%s: prompt %q: for %q is not \"issue\" or \"project\"", path, p.Name, p.For)
+		}
+	}
+	return nil
+}
+
+// mergePrompts lists the global prompts then the repo's. A repo prompt with a
+// global one's name (case-insensitive) replaces it in place.
+func mergePrompts(global, repo []Prompt) []Prompt {
+	var out []Prompt
+	out = append(out, global...)
+	for _, p := range repo {
+		i := slices.IndexFunc(out, func(o Prompt) bool { return strings.EqualFold(strings.TrimSpace(o.Name), strings.TrimSpace(p.Name)) })
+		if i >= 0 {
+			out[i] = p
+		} else {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// readGlobalPrompts reads the [[prompt]] entries of the global config, which may
+// hold nothing else. A missing file has none.
+func readGlobalPrompts() ([]Prompt, error) {
+	path := configPath()
+	if !fileExists(path) {
+		return nil, nil
+	}
+	var cfg Config
+	if _, err := toml.DecodeFile(path, &cfg); err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", path, err)
+	}
+	if err := checkPrompts(cfg.Prompt, path); err != nil {
+		return nil, err
+	}
+	return cfg.Prompt, nil
+}
+
+// promptsOnly reports whether the config file at path defines neither repos nor
+// workspaces, e.g. a global file that only holds prompts.
+func promptsOnly(path string) bool {
+	var cfg Config
+	_, err := toml.DecodeFile(path, &cfg)
+	return err == nil && len(cfg.Repo) == 0 && len(cfg.Workspace) == 0
+}
+
 // Config is the whole workspaces.toml file.
 type Config struct {
 	// Terminal is a command template for opening a worktree in an external
@@ -50,6 +140,7 @@ type Config struct {
 	FontSize   int         `toml:"font_size,omitzero" json:"fontSize"`      // terminal font size in px; 0 = default
 	Repo       []Repo      `toml:"repo" json:"repo"`
 	Workspace  []Workspace `toml:"workspace" json:"workspace"`
+	Prompt     []Prompt    `toml:"prompt,omitempty" json:"prompt"`
 
 	// Path is the config file this was loaded from. It keys the GUI instance, so
 	// every grove process for the same repo finds the same running window.
@@ -181,15 +272,31 @@ func expandPath(p string) string {
 // missing config is an error.
 func loadConfig() (*Config, error) {
 	wd, _ := os.Getwd()
-	path, _ := resolveConfigPath(wd)
-	if fileExists(path) {
+	path, isLocal := resolveConfigPath(wd)
+	// A global file with only prompts is not a workspace config: the repo still
+	// needs its own.
+	if usableConfig(path, isLocal) {
 		return readConfig(path)
 	}
 	if root := mainWorktreeRoot(wd); root != "" {
 		return &Config{Path: filepath.Join(root, localConfigName), Missing: true}, nil
 	}
-	return nil, fmt.Errorf("no grove config found\n  looked for %s up to the repo root, and %s\n  run `grove` inside a git repo to set one up",
-		localConfigName, path)
+	return nil, fmt.Errorf("no grove config found\n  looked for %s up to the repo root, and %s%s\n  run `grove` inside a git repo to set one up",
+		localConfigName, path, promptsOnlyNote(path, isLocal))
+}
+
+// usableConfig: the resolved file exists and is a workspace config. A global
+// file with only prompts is not one.
+func usableConfig(path string, isLocal bool) bool {
+	return fileExists(path) && (isLocal || !promptsOnly(path))
+}
+
+// promptsOnlyNote explains a global file that exists but holds only prompts.
+func promptsOnlyNote(path string, isLocal bool) string {
+	if !isLocal && fileExists(path) && promptsOnly(path) {
+		return " (it holds only prompts, no repos)"
+	}
+	return ""
 }
 
 // readConfig parses the config file at path.
@@ -214,6 +321,9 @@ func readConfig(path string) (*Config, error) {
 	for i := range cfg.Workspace {
 		cfg.Workspace[i].Dir = expandPath(cfg.Workspace[i].Dir)
 		cfg.Workspace[i].Config = path
+	}
+	if err := checkPrompts(cfg.Prompt, path); err != nil {
+		return nil, err
 	}
 	if len(cfg.Workspace) == 0 && len(cfg.Repo) == 0 {
 		return nil, fmt.Errorf("no [[workspace]] or [[repo]] defined in %s", path)

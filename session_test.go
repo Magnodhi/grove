@@ -442,12 +442,15 @@ func TestCloseAllKillsWhatIgnoresSIGHUP(t *testing.T) {
 }
 
 func TestSeedArgs(t *testing.T) {
-	args, env := seedArgs("p", nil)
-	if want := `--permission-mode plan "$GROVE_SEED_PROMPT"`; args != want || !slices.Equal(env, []string{"GROVE_SEED_PROMPT=p"}) {
+	args, env := seedArgs("p", "", nil)
+	if want := `--permission-mode auto "$GROVE_SEED_PROMPT"`; args != want || !slices.Equal(env, []string{"GROVE_SEED_PROMPT=p"}) {
 		t.Errorf("seedArgs = %s %q", args, env)
 	}
-	args, env = seedArgs("it's", []string{"/a", "/b c"})
-	if want := `--permission-mode plan --add-dir "$GROVE_SEED_DIR_1" --add-dir "$GROVE_SEED_DIR_2" "$GROVE_SEED_PROMPT"`; args != want ||
+	if args, _ = seedArgs("p", "default", nil); args != `"$GROVE_SEED_PROMPT"` {
+		t.Errorf("default mode: %s", args)
+	}
+	args, env = seedArgs("it's", "acceptEdits", []string{"/a", "/b c"})
+	if want := `--permission-mode acceptEdits --add-dir "$GROVE_SEED_DIR_1" --add-dir "$GROVE_SEED_DIR_2" "$GROVE_SEED_PROMPT"`; args != want ||
 		!slices.Equal(env, []string{"GROVE_SEED_DIR_1=/a", "GROVE_SEED_DIR_2=/b c", "GROVE_SEED_PROMPT=it's"}) {
 		t.Errorf("seedArgs = %s %q", args, env)
 	}
@@ -457,7 +460,7 @@ func TestSeedArgs(t *testing.T) {
 // shell parses: fish, for one, reads \' inside single quotes as an escape.
 func TestSeedKeepsTicketTextOutOfTheCommand(t *testing.T) {
 	prompt := `it\'s'; touch pwned`
-	args, env := seedArgs(prompt, []string{"/a b; touch pwned-dir"})
+	args, env := seedArgs(prompt, "plan", []string{"/a b; touch pwned-dir"})
 	if strings.Contains(args, "pwned") {
 		t.Errorf("ticket text in the command: %s", args)
 	}
@@ -507,7 +510,7 @@ func TestSeedReachesClaudeVerbatim(t *testing.T) {
 	r := &recorder{}
 	s := newSessions("", r.emit)
 	prompt := "it's \\' \"quoted\" $HOME \x60id\x60\nline 2"
-	args, env := seedArgs(prompt, []string{"/a b"})
+	args, env := seedArgs(prompt, "plan", []string{"/a b"})
 	ps := s.seed(Workspace{Name: "w", Dir: t.TempDir(), Panes: []string{"claude"}}, "", args, append(env, "SEEDED=1"))
 	if err := s.start(ps[0].ID, 200, 24); err != nil {
 		t.Fatal(err)

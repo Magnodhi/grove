@@ -11,10 +11,12 @@ import { activate, cycle, focusPane, focusedTab, place, split, sync, toggleZoom,
 import { Update } from './UpdateDialog'
 import { errText, keepFocus, key } from './util'
 import { Menu, type MenuItem } from './Menu'
-import { ConnectDialog, LinearAccountRow, SearchPalette, StartWork } from './Linear'
+import { ConnectDialog, LinearAccountRow, PromptPicker, SearchPalette, StartWork } from './Linear'
 import { LINEAR_REJECTED, type Ticket } from './start'
 import { nextNeeding } from './attention'
+import { rerunTarget } from './prompts'
 import { saveLayouts, startLayout } from './saved'
+import { FORS, blankPrompt, modeOptions, promptsOnly, settingsFiles } from './settings'
 
 // Worktrees are keyed by dir everywhere: two repos in one window can share
 // worktree names.
@@ -32,6 +34,7 @@ type Modal =
   | { kind: 'linear-connect'; rejected: boolean; after: Modal | null } // after: what opens once connected
   | { kind: 'linear-search' }
   | { kind: 'linear-start'; ticket: Ticket }
+  | { kind: 'linear-rerun'; ticket: Ticket; dir: string } // run a prompt in the issue's existing worktree
   | { kind: 'project'; dir: string } // New project… for this worktree
   | { kind: 'update'; dir: string } // Update from Base… for this worktree
 
@@ -306,14 +309,22 @@ export default function App() {
   }
 
   // askClaude hands the worktree's stopped rebase or merge to its Claude, then
-  // shows that tab. A working Claude is asked about first.
-  async function askClaude(dir: string) {
+  // shows that tab.
+  const askClaude = (dir: string) => ask(dir, () => api.AskClaude(dir))
+
+  // askPrompt sends a prompt to the worktree's Claude (typed into a running one,
+  // else starting it with the prompt and mode), then shows that tab.
+  const askPrompt = (dir: string, prompt: string, mode: string) => ask(dir, () => api.AskPrompt(dir, prompt, mode))
+
+  // ask runs send, which gives the worktree's Claude something, then shows that
+  // tab. A working Claude is asked about first.
+  async function ask(dir: string, send: () => Promise<string>) {
     setModal(null)
     const w = all.find((w) => w.dir === dir)
     const claude = w?.panes?.find((p) => p.kind === 'claude')
     if (claude && (await api.TabBusy(claude.id)) && !(await confirm(`Claude is working in ${w!.name}. Type the prompt anyway?`))) return say('cancelled')
     try {
-      const id = await api.AskClaude(dir)
+      const id = await send()
       await openWs(dir)
       setLayout(dir, (l) => activate(l, id))
       focusNow()
@@ -605,6 +616,16 @@ export default function App() {
       window.removeEventListener('keydown', onKey, true)
     }
   }, [])
+
+  // The re-run picker's worktree; once it's gone (removed meanwhile) the picker
+  // closes, so no dialog is left open with nothing on screen.
+  const rerun = modal?.kind === 'linear-rerun' && snap ? rerunTarget(snap, modal.dir) : null
+  const rerunGone = modal?.kind === 'linear-rerun' && !!snap && !rerun
+  useEffect(() => {
+    if (!rerunGone) return
+    setModal(null)
+    say('that worktree is gone', true)
+  }, [rerunGone])
 
   // When a dialog closes, hand focus back to the pane (or the list) unless the
   // flow already moved it, so keys never go nowhere.
@@ -933,7 +954,18 @@ export default function App() {
             openWs(dir)
           }}
           onPick={(ticket) => setModal({ kind: 'linear-start', ticket })}
+          onRerun={(ticket, dir) => setModal({ kind: 'linear-rerun', ticket, dir })}
           onNeedConnect={(rejected) => setModal({ kind: 'linear-connect', rejected, after: { kind: 'linear-search' } })}
+        />
+      )}
+      {modal?.kind === 'linear-rerun' && rerun && (
+        <PromptPicker
+          ticket={modal.ticket}
+          ws={rerun.ws}
+          repo={rerun.repo}
+          running={rerun.running}
+          onCancel={() => setModal(null)}
+          onRun={(prompt, mode) => askPrompt(modal.dir, prompt, mode)}
         />
       )}
       {modal?.kind === 'linear-start' && snap && (
@@ -1226,9 +1258,10 @@ const TERMINALS = navigator.userAgent.includes('Mac')
   ? ['open -na Ghostty --args --working-directory={dir}', 'open -na WezTerm --args start --cwd {dir}']
   : ['ghostty -e {cmd}', 'wezterm start -- {cmd}', 'kitty {cmd}', 'alacritty -e {cmd}']
 
-// SettingsForm edits one of the window's config files: its window settings and
-// each [[repo]]'s. The rest of the file (a repo's path, [[workspace]]s) saves
-// back as it was, but not its comments. The window applies a save at once.
+// SettingsForm edits one of the window's config files (its window settings,
+// each [[repo]]'s and its prompts) or the global file's prompts. The rest of
+// the file (a repo's path, [[workspace]]s) saves back as it was, but not its
+// comments. The window applies a save at once.
 function SettingsForm(props: { snap: main.Snapshot; config: string; onDone: () => void; onCancel: () => void; onLinearConnect: () => void }) {
   const { snap, onDone, onCancel, onLinearConnect } = props
   const [path, setPath] = useState(props.config)
@@ -1239,21 +1272,30 @@ function SettingsForm(props: { snap: main.Snapshot; config: string; onDone: () =
   const [err, setErr] = useState('')
 
   const repos = snap.repos ?? []
-  const configs = [...new Set([snap.config, ...repos.map((r) => r.config)])]
-  const nameOf = (p: string) => repos.find((r) => r.config === p)?.name ?? p.split('/').slice(-2)[0]
+  const files = settingsFiles(snap.config, repos, snap.globalConfig)
+  const onlyPrompts = promptsOnly(path, files)
+  const nameOf = (p: string) => files.find((f) => f.path === p)?.label ?? repos.find((r) => r.config === p)?.name ?? p.split('/').slice(-2)[0]
   const fileRepos = repos.filter((r) => r.config === path) // the file's [[repo]]s as listed, in order
 
   useEffect(() => {
+    // A file's cfg and version go together: clear both, and drop a reply for a
+    // file no longer selected, so a save never pairs one file's version with another.
+    let live = true
     setCfg(null)
+    setVersion('')
     setErr('')
     api.Settings(path).then(
       (s) => {
+        if (!live) return
         setCfg(s.config)
         setVersion(s.version)
       },
-      (e) => setErr(errText(e)),
+      (e) => live && setErr(errText(e)),
     )
-    Promise.all(fileRepos.map((r) => api.Branches(r.path))).then((bs) => setBranches(bs.map((b) => b ?? [])))
+    Promise.all(fileRepos.map((r) => api.Branches(r.path))).then((bs) => live && setBranches(bs.map((b) => b ?? [])))
+    return () => {
+      live = false
+    }
   }, [path])
 
   const edit = (f: (c: main.Config) => void) =>
@@ -1271,7 +1313,7 @@ function SettingsForm(props: { snap: main.Snapshot; config: string; onDone: () =
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!cfg || saving) return
+    if (!cfg || saving) return // nothing loaded for this file (or it failed to load)
     setSaving(true)
     setErr('')
     try {
@@ -1295,20 +1337,20 @@ function SettingsForm(props: { snap: main.Snapshot; config: string; onDone: () =
       >
         <h2>Settings</h2>
         <fieldset disabled={saving}>
-          {configs.length > 1 && (
+          {files.length > 1 && (
             <label>
               <span>Config file</span>
               <select value={path} onChange={(e) => setPath(e.target.value)}>
-                {configs.map((p) => (
-                  <option key={p} value={p}>
-                    {nameOf(p)}
+                {files.map((f) => (
+                  <option key={f.path} value={f.path}>
+                    {nameOf(f.path)}
                   </option>
                 ))}
               </select>
             </label>
           )}
           <p className="path">{path}</p>
-          {cfg && (
+          {cfg && !onlyPrompts && (
             <>
               <h3>Window</h3>
               {path !== snap.config && (
@@ -1410,10 +1452,91 @@ function SettingsForm(props: { snap: main.Snapshot; config: string; onDone: () =
               ))}
             </>
           )}
-          <h3>Claude Code</h3>
-          <ClaudeHooksRow />
-          <h3>Linear</h3>
-          <LinearAccountRow onConnect={onLinearConnect} />
+          {cfg && (
+            <section>
+              <h3>Prompts</h3>
+              {path === snap.globalConfig && snap.globalError && <p className="err">{snap.globalError}</p>}
+              <p className="hint">
+                {path === snap.globalConfig
+                  ? "Offered by Start work in every repo. A repo's prompt with the same name replaces one here."
+                  : 'Offered by Start work for this file\'s repos, after the global ones. Same name replaces a global prompt.'}{' '}
+                {'{ticket}'}, {'{id}'}, {'{title}'}, {'{url}'} fill in from the issue or project.
+              </p>
+              {(cfg.prompt ?? []).map((p, i) => (
+                <div className="prompt" key={i}>
+                  <div className="cols">
+                    <label>
+                      <span>Name</span>
+                      <input aria-label={`Prompt ${i + 1} name`} value={p.name ?? ''} onChange={set((c, v) => (c.prompt[i].name = v))} placeholder="shown in Start work" spellCheck={false} />
+                    </label>
+                    <label className="narrow">
+                      <span>Mode</span>
+                      <select value={p.mode || 'auto'} onChange={(e) => edit((c) => (c.prompt[i].mode = e.target.value))}>
+                        {modeOptions(p.mode).map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="narrow">
+                      <span>For</span>
+                      <select value={p.for ?? ''} onChange={(e) => edit((c) => (c.prompt[i].for = e.target.value))}>
+                        {FORS.map(([v, label]) => (
+                          <option key={v} value={v}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <label>
+                    <span>
+                      Labels <small>the default pick for issues with any of these, comma separated</small>
+                    </span>
+                    <input
+                      value={(p.labels ?? []).join(',')}
+                      onChange={set((c, v) => (c.prompt[i].labels = v ? v.split(',') : []))} // trimmed on save
+                      placeholder="none, e.g. Bug"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label>
+                    <span>
+                      Text <small>⌘↩ saves from here</small>
+                    </span>
+                    <textarea
+                      rows={3}
+                      value={p.text ?? ''}
+                      onChange={(e) => {
+                        const v = e.target.value
+                        edit((c) => (c.prompt[i].text = v))
+                      }}
+                      onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (e.preventDefault(), e.currentTarget.form?.requestSubmit())}
+                      placeholder="Work on {ticket}."
+                      spellCheck={false}
+                    />
+                  </label>
+                  <button type="button" aria-label={`Remove prompt ${i + 1}`} onClick={() => edit((c) => c.prompt.splice(i, 1))}>
+                    × Remove prompt
+                  </button>
+                </div>
+              ))}
+              <div className="field">
+                <button type="button" onClick={() => edit((c) => (c.prompt = [...(c.prompt ?? []), blankPrompt()]))}>
+                  + Add prompt
+                </button>
+              </div>
+            </section>
+          )}
+          {!onlyPrompts && (
+            <>
+              <h3>Claude Code</h3>
+              <ClaudeHooksRow />
+              <h3>Linear</h3>
+              <LinearAccountRow onConnect={onLinearConnect} />
+            </>
+          )}
           {err && <p className="err">{err}</p>}
           <div className="buttons">
             <button type="button" onClick={onCancel}>
@@ -1442,6 +1565,10 @@ function Help({ snap, close }: { snap: main.Snapshot | null; close: () => void }
     { group: '', label: 'Dialogs: next field / confirm / cancel', keys: '⇥ ↩ esc' },
     { group: '', label: 'Open a link in a pane', keys: mac ? '⌘-click' : 'Ctrl-click' },
     { group: '', label: 'Select text over a mouse-aware app', keys: mac ? '⌥-drag' : 'Shift-drag' },
+  ])
+  groups.set('Linear', [
+    { group: '', label: "Start work: pick a prompt / don't start Claude", keys: '1–9 0 ↑↓' },
+    { group: '', label: 'Linear search: go to / run a prompt / open in Linear', keys: mac ? '↩ ⇧↩ ⌘↩' : '↩ Shift+↩ Ctrl+↩' },
   ])
   groups.set('Update from Base', [
     { group: '', label: 'Plan: update / rebase / merge / cancel', keys: '↩ R M esc' },
