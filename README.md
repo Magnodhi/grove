@@ -339,7 +339,7 @@ Quitting grove stops every pane, so it asks first while any are running.
 ## Development
 
 ```sh
-make dev            # wails dev: live-reloading frontend + Go backend
+make dev            # wails dev: live-reloading frontend + Go backend, beside your installed grove
 make build          # build/bin/grove.app (macOS) or build/bin/grove (Linux)
 make install        # build with version=git-describe and install (see above)
 make test           # builds the frontend (the binary embeds it), then go test
@@ -349,6 +349,15 @@ make vet / make fmt
 The backend is Go (`app.go` bindings and menu, `session.go` ptys, `ipc.go`
 socket, `worktree.go` git). The frontend is React + TypeScript in `frontend/`;
 `frontend/wailsjs` holds the generated bindings (`wails generate module`).
+
+`GROVE_STATE_DIR` moves the per-repo sockets, saved repos and tabs out of the
+user cache dir, so a dev or test window runs beside your real one (`make dev`
+sets it). Keep it short: unix socket paths are capped at about 104 bytes.
+
+The repo carries a Claude Code setup: `CLAUDE.md`, `.claude/settings.json`
+(permissions, a gofmt hook and a Stop hook that runs `go vet`/`tsc` on what
+changed), and skills: `see-it` drives a throwaway window in a browser and
+screenshots it, `release` wraps `scripts/release.sh`.
 
 ## Releasing
 

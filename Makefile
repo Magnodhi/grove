@@ -31,8 +31,9 @@ else
 endif
 	@echo "installed grove $(VERSION) -> $(BINDIR)/grove"
 
+# Its own state dir, so it runs beside an installed grove that has this repo open.
 dev:
-	$(WAILS) dev -tags "$(TAGS)"
+	GROVE_STATE_DIR=/tmp/grove-dev $(WAILS) dev -tags "$(TAGS)"
 
 # The Go binary embeds frontend/dist, so Go builds and tests need it first.
 frontend:

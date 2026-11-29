@@ -284,8 +284,13 @@ func (c *Config) reposFile() string { return strings.TrimSuffix(c.socketPath(), 
 func (c *Config) tabsFile() string { return strings.TrimSuffix(c.socketPath(), ".sock") + ".tabs" }
 
 // socketDir holds the per-repo GUI sockets. The user cache dir is stable across
-// launch contexts (terminal, Finder), unlike TMPDIR.
+// launch contexts (terminal, Finder), unlike TMPDIR. GROVE_STATE_DIR overrides it,
+// so a test or dev window runs beside your real one with its own sockets, repos
+// and saved tabs instead of handing off to it.
 func socketDir() string {
+	if d := os.Getenv("GROVE_STATE_DIR"); d != "" {
+		return d
+	}
 	if d, err := os.UserCacheDir(); err == nil {
 		return filepath.Join(d, "grove")
 	}
