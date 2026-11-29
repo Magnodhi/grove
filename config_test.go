@@ -75,3 +75,16 @@ func TestFindLocalConfigStopsAtRepoRoot(t *testing.T) {
 		t.Errorf("findLocalConfig() = %q, want empty (must not climb past repo root)", got)
 	}
 }
+
+func TestSocketDirHonoursStateDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GROVE_STATE_DIR", dir)
+	c := &Config{Path: filepath.Join(t.TempDir(), localConfigName)}
+	if got := filepath.Dir(c.socketPath()); got != dir {
+		t.Errorf("socketPath() dir = %q, want GROVE_STATE_DIR %q", got, dir)
+	}
+	t.Setenv("GROVE_STATE_DIR", "")
+	if got := filepath.Dir(c.socketPath()); got == dir {
+		t.Errorf("socketPath() still in %q with GROVE_STATE_DIR unset", got)
+	}
+}

@@ -1,0 +1,9 @@
+{
+  "name": "grove-see-it",
+  "private": true,
+  "type": "module",
+  "description": "Browser driver for the see-it skill; not part of the app build.",
+  "dependencies": {
+    "playwright-core": "1.56.1"
+  }
+}

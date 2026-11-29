@@ -19,7 +19,7 @@ panes         = ["claude", ""]              # first = left pane; rest = tabs in 
 # New-worktree settings (used by New Worktree, cmd-N):
 worktree_root = ""                          # REQUIRED to create: dir for new worktrees, e.g. "~/code/myrepo-worktrees"
 base          = "origin/main"               # new branch start-point (fetched first)
-setup         = ""                          # e.g. "./scripts/bootstrap.sh": run in the shell pane after create
+setup         = "make frontend"             # e.g. "./scripts/bootstrap.sh": run in the shell pane after create
 
 # [[workspace]] = a manual one-off entry.
 # [[workspace]]
