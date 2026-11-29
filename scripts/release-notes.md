@@ -21,4 +21,4 @@ ln -sf /Applications/grove.app/Contents/MacOS/grove ~/.local/bin/grove
 
 **Linux:** download `grove_{{VERSION}}_linux_<arch>.tar.gz` below and put `grove` on your PATH. Needs WebKitGTK 4.1.
 
-Runs on Intel and Apple silicon Macs.
+Requires macOS 13 or later, on Intel or Apple silicon.

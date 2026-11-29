@@ -8,6 +8,11 @@ LDFLAGS := -X main.version=$(VERSION)
 WAILS   ?= $(shell command -v wails 2>/dev/null || echo $(HOME)/go/bin/wails)
 # Ubuntu 24.04+ and other current distros ship WebKitGTK 4.1.
 TAGS    ?= $(if $(filter Linux,$(shell uname)),webkit2_41,)
+# Go needs macOS 13+; Wails would otherwise link for 10.13 (Info.plist says 13.0).
+ifeq ($(shell uname),Darwin)
+export CGO_CFLAGS  ?= -mmacosx-version-min=13.0
+export CGO_LDFLAGS ?= -mmacosx-version-min=13.0
+endif
 
 .PHONY: build install dev frontend test vet fmt
 

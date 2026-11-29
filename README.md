@@ -19,7 +19,7 @@ is waiting for you. Works on macOS and Linux.
 
 ## Requirements
 
-- macOS 12+ or Linux
+- macOS 13+ or Linux
 - git
 - whatever you put in `panes` (e.g. `claude`)
 - Linux only: WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian/Ubuntu)

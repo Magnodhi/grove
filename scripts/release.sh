@@ -87,7 +87,9 @@ trap cleanup EXIT
 
 step "Building grove $VERSION"
 stamp_version "$VERSION" "$WAILS_JSON" || fail "could not write version $VERSION into $WAILS_JSON"
-wails build -platform darwin/universal -clean -ldflags "-s -w -X main.version=$VERSION"
+# Go needs macOS 13+; Wails would otherwise link for 10.13 (Info.plist says 13.0).
+CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0" \
+  wails build -platform darwin/universal -clean -ldflags "-s -w -X main.version=$VERSION"
 
 step "Packaging and checking"
 scripts/package-macos.sh "$VERSION" || fail "packaging failed"
