@@ -33,16 +33,19 @@ PATH:
 brew install --cask magnodhi/tap/grove
 ```
 
-**Release download:** grab `grove-darwin-universal.zip` (macOS) or
-`grove_<version>_linux_<arch>.tar.gz` from
-[Releases](https://github.com/Magnodhi/grove/releases). The macOS app is
-unsigned, so after unzipping it into `/Applications` clear the quarantine flag
-once (Homebrew does this for you):
+**DMG (macOS):** download `grove-<version>.dmg` from
+[Releases](https://github.com/Magnodhi/grove/releases), open it and drag grove
+into Applications. The app isn't notarized, so the first time you open it macOS
+says it can't verify it: click Done, then System Settings → Privacy & Security →
+Open Anyway (again after each upgrade). For the CLI:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/grove.app
-ln -sf /Applications/grove.app/Contents/MacOS/grove ~/.local/bin/grove   # the CLI
+ln -sf /Applications/grove.app/Contents/MacOS/grove ~/.local/bin/grove
 ```
+
+**Linux:** download `grove_<version>_linux_<arch>.tar.gz` from
+[Releases](https://github.com/Magnodhi/grove/releases) and put `grove` on your
+PATH.
 
 **From source** needs Go 1.25+, Node 22+ and the [Wails](https://wails.io) CLI
 (`go install github.com/wailsapp/wails/v2/cmd/wails@latest`). On Linux also
@@ -346,6 +349,35 @@ make vet / make fmt
 The backend is Go (`app.go` bindings and menu, `session.go` ptys, `ipc.go`
 socket, `worktree.go` git). The frontend is React + TypeScript in `frontend/`;
 `frontend/wailsjs` holds the generated bindings (`wails generate module`).
+
+## Releasing
+
+```sh
+scripts/release.sh 0.2.0            # or --dry-run to stop after the DMG check
+```
+
+Run it on a Mac from a clean `main` in sync with `origin/main`. It checks the
+tag `v0.2.0` is new and higher than the last release, runs the script, frontend
+and Go tests, writes the version into `wails.json`, builds the universal app,
+and packages it with `scripts/package-macos.sh`, which ad-hoc signs it, writes
+`grove-darwin-universal.zip` and `grove-0.2.0.dmg`, and mounts the DMG to check
+the app is signed, universal and the right version. Only then does it commit
+`chore: release v0.2.0`, tag it, and push `main` and the tag together.
+
+The tag starts `.github/workflows/release.yml`, which rebuilds and packages the
+app with the same script, publishes the GitHub Release (zip, DMG, Linux
+tarballs, install notes from `scripts/release-notes.md` and a generated
+changelog), and updates the Homebrew cask in `Magnodhi/homebrew-tap` using the
+`MAGNODHI_HOMEBREW_TAP_GITHUB_TOKEN` secret.
+
+If anything fails before the release commit (or you press Ctrl-C), `wails.json`
+is put back. If the commit, tag or push fails after that, nothing is published
+and the script prints how to drop the local commit and tag.
+
+Always tag through the script: the workflow first checks that `wails.json` in
+the tagged commit has the tag's version, and fails the release otherwise. The
+Homebrew cask is updated in its own job, so a tap failure leaves the GitHub
+Release and Linux builds in place; re-run that job once the token is fixed.
 
 ## Licence
 

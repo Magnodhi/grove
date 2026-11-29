@@ -8,3 +8,7 @@
 # Claude Code: personal/local overrides (may hold secrets), never commit
 .claude/settings.local.json
 .superpowers/
+
+# Release artefacts (scripts/package-macos.sh)
+/grove-*.dmg
+/grove-darwin-universal.zip
