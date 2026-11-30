@@ -211,7 +211,8 @@ func seedArgs(prompt, mode string, addDirs []string) (args string, env []string)
 		parts = append(parts, "--add-dir", `"$`+k+`"`)
 		env = append(env, k+"="+d)
 	}
-	parts = append(parts, `"$GROVE_SEED_PROMPT"`)
+	// --add-dir takes several values, so without -- it swallows the prompt.
+	parts = append(parts, "--", `"$GROVE_SEED_PROMPT"`)
 	return strings.Join(parts, " "), append(env, "GROVE_SEED_PROMPT="+prompt)
 }
 

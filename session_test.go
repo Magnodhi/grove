@@ -443,14 +443,14 @@ func TestCloseAllKillsWhatIgnoresSIGHUP(t *testing.T) {
 
 func TestSeedArgs(t *testing.T) {
 	args, env := seedArgs("p", "", nil)
-	if want := `--permission-mode auto "$GROVE_SEED_PROMPT"`; args != want || !slices.Equal(env, []string{"GROVE_SEED_PROMPT=p"}) {
+	if want := `--permission-mode auto -- "$GROVE_SEED_PROMPT"`; args != want || !slices.Equal(env, []string{"GROVE_SEED_PROMPT=p"}) {
 		t.Errorf("seedArgs = %s %q", args, env)
 	}
-	if args, _ = seedArgs("p", "default", nil); args != `"$GROVE_SEED_PROMPT"` {
+	if args, _ = seedArgs("p", "default", nil); args != `-- "$GROVE_SEED_PROMPT"` {
 		t.Errorf("default mode: %s", args)
 	}
 	args, env = seedArgs("it's", "acceptEdits", []string{"/a", "/b c"})
-	if want := `--permission-mode acceptEdits --add-dir "$GROVE_SEED_DIR_1" --add-dir "$GROVE_SEED_DIR_2" "$GROVE_SEED_PROMPT"`; args != want ||
+	if want := `--permission-mode acceptEdits --add-dir "$GROVE_SEED_DIR_1" --add-dir "$GROVE_SEED_DIR_2" -- "$GROVE_SEED_PROMPT"`; args != want ||
 		!slices.Equal(env, []string{"GROVE_SEED_DIR_1=/a", "GROVE_SEED_DIR_2=/b c", "GROVE_SEED_PROMPT=it's"}) {
 		t.Errorf("seedArgs = %s %q", args, env)
 	}
@@ -515,7 +515,7 @@ func TestSeedReachesClaudeVerbatim(t *testing.T) {
 	if err := s.start(ps[0].ID, 200, 24); err != nil {
 		t.Fatal(err)
 	}
-	want := "[--permission-mode][plan][--add-dir][/a b][" + prompt + "]env=1;"
+	want := "[--permission-mode][plan][--add-dir][/a b][--][" + prompt + "]env=1;"
 	waitFor(t, "the fake claude's output", func() bool {
 		return strings.Contains(strings.ReplaceAll(r.output(), "\r\n", "\n"), want)
 	})
