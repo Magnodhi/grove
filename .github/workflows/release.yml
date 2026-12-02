@@ -1,55 +1,19 @@
 name: Release
 
-# Tags come from scripts/release.sh, which writes the version into wails.json
-# in the tagged commit. A tag made any other way fails the first check below.
+# scripts/release.sh builds, signs and publishes the macOS DMG and zip from the
+# releaser's Mac (the signing identity never leaves their Keychain), then
+# creates the GitHub Release. Publishing it runs this: Homebrew from the zip,
+# and the Linux builds added to the same release.
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: write
 
 jobs:
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check the tag matches wails.json
-        run: |
-          want="${GITHUB_REF_NAME#v}"
-          got="$(plutil -extract info.productVersion raw wails.json 2>/dev/null || true)"
-          if [ "$got" != "$want" ]; then
-            echo "::error::wails.json productVersion is '${got:-unset}' but the tag is $GITHUB_REF_NAME. Cut releases with scripts/release.sh."
-            exit 1
-          fi
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0
-      # Go needs macOS 13+; Wails would otherwise link for 10.13 (Info.plist says 13.0).
-      - run: wails build -platform darwin/universal -clean -ldflags "-s -w -X main.version=${GITHUB_REF_NAME#v}"
-        env:
-          CGO_CFLAGS: -mmacosx-version-min=13.0
-          CGO_LDFLAGS: -mmacosx-version-min=13.0
-      # Ad-hoc signs, zips and builds the DMG, then checks it, exactly as
-      # scripts/release.sh did before tagging.
-      - run: scripts/package-macos.sh "${GITHUB_REF_NAME#v}"
-      - run: sed "s/{{VERSION}}/${GITHUB_REF_NAME#v}/g" scripts/release-notes.md > release-notes.md
-      - uses: softprops/action-gh-release@v2
-        with:
-          name: grove ${{ github.ref_name }}
-          body_path: release-notes.md
-          generate_release_notes: true
-          files: |
-            grove-darwin-universal.zip
-            grove-*.dmg
-
   homebrew:
     # Its own job, so a tap failure doesn't hold up the Linux builds.
-    needs: macos
     runs-on: ubuntu-latest
     steps:
       - name: Download the published zip
@@ -79,8 +43,8 @@ jobs:
             app "grove.app"
             binary "#{appdir}/grove.app/Contents/MacOS/grove"
 
-            # Ad-hoc signed, not notarized: strip the quarantine bit so the app
-            # opens after install.
+            # Signed with a self-signed identity, not notarized: strip the
+            # quarantine bit so the app opens after install.
             postflight do
               system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/grove.app"]
             end
@@ -93,8 +57,6 @@ jobs:
           git push
 
   linux:
-    # After macos, which creates the release with its notes; this only adds files.
-    needs: macos
     strategy:
       matrix:
         include:

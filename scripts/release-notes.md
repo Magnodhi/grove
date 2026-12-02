@@ -10,6 +10,8 @@ brew install --cask magnodhi/tap/grove
 
 1. Download **grove-{{VERSION}}.dmg** below and open it.
 2. Drag **grove** into **Applications**. If you're upgrading, quit grove first and replace the old copy.
+
+   To check the download is the one published here, run `shasum -a 256 ~/Downloads/grove-{{VERSION}}.dmg` in Terminal. It should print `{{SHA256}}`.
 3. Open grove from Applications. macOS will say it can't verify the app: click **Done**.
 4. Open **System Settings → Privacy & Security**, scroll to the message about grove and click **Open Anyway**, then confirm.
 

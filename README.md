@@ -48,17 +48,17 @@ ln -sf /Applications/grove.app/Contents/MacOS/grove ~/.local/bin/grove
 PATH.
 
 **From source** needs Go 1.25+, Node 22+ and the [Wails](https://wails.io) CLI
-(`go install github.com/wailsapp/wails/v2/cmd/wails@latest`). On Linux also
+(`go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0`). On Linux also
 `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev` (or your distro's
 equivalents).
 
 ```sh
-make install        # macOS: grove.app -> /Applications, `grove` -> ~/.local/bin
+scripts/install.sh  # macOS: grove.app -> /Applications, `grove` -> ~/.local/bin
                     # Linux: `grove` -> ~/.local/bin
 ```
 
 Make sure `~/.local/bin` is on your PATH. Override the locations with
-`make install APPDIR=~/Applications BINDIR=~/bin`.
+`APPDIR=~/Applications BINDIR=~/bin scripts/install.sh`.
 
 ## Quick start
 
@@ -389,20 +389,22 @@ Quitting grove stops every pane, so it asks first while any are running.
 ## Development
 
 ```sh
-make dev            # wails dev: live-reloading frontend + Go backend, beside your installed grove
-make build          # build/bin/grove.app (macOS) or build/bin/grove (Linux)
-make install        # build with version=git-describe and install (see above)
-make test           # builds the frontend (the binary embeds it), then go test
-make vet / make fmt
+scripts/bootstrap.sh                     # frontend deps + frontend/dist, which the Go binary embeds
+GROVE_STATE_DIR=/tmp/grove-dev wails dev # live-reloading frontend + Go backend, beside your installed grove
+scripts/install.sh                       # build with version=git-describe and install (see above)
+go test ./... && (cd frontend && npm test)
+go vet ./... && gofmt -l .
 ```
+
+On Linux add `-tags webkit2_41` to the `wails` and `go` commands (WebKitGTK 4.1).
 
 The backend is Go (`app.go` bindings and menu, `session.go` ptys, `ipc.go`
 socket, `worktree.go` git). The frontend is React + TypeScript in `frontend/`;
 `frontend/wailsjs` holds the generated bindings (`wails generate module`).
 
 `GROVE_STATE_DIR` moves the per-repo sockets, saved repos and tabs out of the
-user cache dir, so a dev or test window runs beside your real one (`make dev`
-sets it). Keep it short: unix socket paths are capped at about 104 bytes.
+user cache dir, so a dev or test window runs beside your real one (the
+`wails dev` line above sets it). Keep it short: unix socket paths are capped at about 104 bytes.
 
 The repo carries a Claude Code setup: `CLAUDE.md`, `.claude/settings.json`
 (permissions, a gofmt hook and a Stop hook that runs `go vet`/`tsc` on what
@@ -415,28 +417,48 @@ screenshots it, `release` wraps `scripts/release.sh`.
 scripts/release.sh 0.2.0            # or --dry-run to stop after the DMG check
 ```
 
-Run it on a Mac from a clean `main` in sync with `origin/main`. It checks the
-tag `v0.2.0` is new and higher than the last release, runs the script, frontend
-and Go tests, writes the version into `wails.json`, builds the universal app,
-and packages it with `scripts/package-macos.sh`, which ad-hoc signs it, writes
+Run it on a Mac from a clean `main` in sync with `origin/main`, with `gh` logged
+in, the `wails3` CLI (`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`,
+which builds the DMG) and `MAGNODHI_SIGN_IDENTITY` set (see Signing identity
+below). It checks the tag `v0.2.0` is new and higher than the last release, runs
+the script, frontend and Go tests, writes the version into `wails.json`, builds
+the universal app, signs it with that identity and the hardened runtime, writes
 `grove-darwin-universal.zip` and `grove-0.2.0.dmg`, and mounts the DMG to check
-the app is signed, universal and the right version. Only then does it commit
-`chore: release v0.2.0`, tag it, and push `main` and the tag together.
+the app is signed by that identity, universal and the right version. It prints
+the DMG's SHA-256 and puts it in the release notes, so downloaders can check it
+with `shasum -a 256`. Only then does it commit `chore: release v0.2.0`, tag it,
+push `main` and the tag together, and create the GitHub Release with the DMG,
+the zip, install notes from `scripts/release-notes.md` and a generated
+changelog.
 
-The tag starts `.github/workflows/release.yml`, which rebuilds and packages the
-app with the same script, publishes the GitHub Release (zip, DMG, Linux
-tarballs, install notes from `scripts/release-notes.md` and a generated
-changelog), and updates the Homebrew cask in `Magnodhi/homebrew-tap` using the
-`MAGNODHI_HOMEBREW_TAP_GITHUB_TOKEN` secret.
+Publishing the release starts `.github/workflows/release.yml`, which adds the
+Linux tarballs to it and updates the Homebrew cask in `Magnodhi/homebrew-tap`
+using the `MAGNODHI_HOMEBREW_TAP_GITHUB_TOKEN` secret. The two are separate
+jobs, so a tap failure leaves the Linux builds in place; re-run that job once
+the token is fixed.
 
 If anything fails before the release commit (or you press Ctrl-C), `wails.json`
 is put back. If the commit, tag or push fails after that, nothing is published
-and the script prints how to drop the local commit and tag.
+and the script prints how to drop the local commit and tag. If the tag is
+pushed but creating the release fails, it prints the `gh release create`
+command to retry.
 
-Always tag through the script: the workflow first checks that `wails.json` in
-the tagged commit has the tag's version, and fails the release otherwise. The
-Homebrew cask is updated in its own job, so a tap failure leaves the GitHub
-Release and Linux builds in place; re-run that job once the token is fixed.
+### Signing identity
+
+grove and freeboard are signed with the same identity, named by
+`MAGNODHI_SIGN_IDENTITY`: the common name of a code-signing identity in your
+login Keychain. Create one once:
+
+1. In Keychain Access, choose Certificate Assistant → Create a Certificate…
+2. Give it a name (e.g. `Magnodhi Self Signed`). Set Identity Type to Self-Signed
+   Root and Certificate Type to Code Signing. Tick "Let me override defaults" and
+   set Validity Period to 3650 days, keeping the other defaults.
+3. Open the new certificate and set Trust → Code Signing to Always Trust.
+4. Run `security find-identity -v -p codesigning`. It should list the name.
+5. `export MAGNODHI_SIGN_IDENTITY="<that name>"` in your shell profile.
+
+The identity stays in your Keychain, which is why the macOS build is made on
+your Mac and not in CI. The app is still not notarized.
 
 ## Licence
 

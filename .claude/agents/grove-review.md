@@ -30,5 +30,5 @@ uncommitted. Read CLAUDE.md and `.claude/rules/frontend.md` first. Then check:
 6. **Commits** (if any): conventional prefix, imperative subject, and a why-body
    for non-trivial changes.
 
-Run `make test` only if asked. Output a short list grouped by the numbers
+Run the tests (`go test ./...`, `cd frontend && npm test`) only if asked. Output a short list grouped by the numbers
 above, most important first, or "No convention issues." Don't restate the diff.
