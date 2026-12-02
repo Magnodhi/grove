@@ -47,18 +47,24 @@ ln -sf /Applications/grove.app/Contents/MacOS/grove ~/.local/bin/grove
 [Releases](https://github.com/Magnodhi/grove/releases) and put `grove` on your
 PATH.
 
-**From source** needs Go 1.25+, Node 22+ and the [Wails](https://wails.io) CLI
-(`go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0`). On Linux also
-`sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev` (or your distro's
-equivalents).
+**From source** needs Go 1.25+, Node 22+ and the [Wails](https://wails.io) v2
+CLI. The script checks for each and installs what it can: Go and Node with
+Homebrew on macOS (it starts the Xcode command line tools installer if they are
+missing; re-run once it finishes), and Wails v2.16.0 with `go install`. On Linux
+install Go, Node and `sudo apt install pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev`
+(or your distro's equivalents) first.
 
 ```sh
-scripts/install.sh  # macOS: grove.app -> /Applications, `grove` -> ~/.local/bin
+scripts/install.sh  # macOS: grove.app -> /Applications, `grove` -> ~/.local/bin, then opens it
                     # Linux: `grove` -> ~/.local/bin
 ```
 
-Make sure `~/.local/bin` is on your PATH. Override the locations with
-`APPDIR=~/Applications BINDIR=~/bin scripts/install.sh`.
+On macOS it asks a running grove to quit before replacing it (confirm in grove
+if panes are running), uses `sudo` if the destination isn't writable, and checks
+the installed app's signature. Make sure `~/.local/bin` is on your PATH (the
+script warns if not). Options: `--dest <dir>` for the app (or `APPDIR`),
+`--bindir <dir>` for `grove` (or `BINDIR`), `--no-open` to skip launching.
+Re-run it to upgrade after pulling.
 
 ## Quick start
 
@@ -391,7 +397,7 @@ Quitting grove stops every pane, so it asks first while any are running.
 ```sh
 scripts/bootstrap.sh                     # frontend deps + frontend/dist, which the Go binary embeds
 GROVE_STATE_DIR=/tmp/grove-dev wails dev # live-reloading frontend + Go backend, beside your installed grove
-scripts/install.sh                       # build with version=git-describe and install (see above)
+scripts/install.sh --no-open             # check/install prereqs, build with version=git-describe, install (see Install)
 go test ./... && (cd frontend && npm test)
 go vet ./... && gofmt -l .
 ```
