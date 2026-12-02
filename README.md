@@ -60,7 +60,8 @@ scripts/install.sh  # macOS: grove.app -> /Applications, `grove` -> ~/.local/bin
 ```
 
 On macOS it asks a running grove to quit before replacing it (confirm in grove
-if panes are running), uses `sudo` if the destination isn't writable, and checks
+if panes are running). Run from one of that grove's own panes, it installs over
+it instead and tells you to restart grove. It uses `sudo` if the destination isn't writable, and checks
 the installed app's signature. Make sure `~/.local/bin` is on your PATH (the
 script warns if not). Options: `--dest <dir>` for the app (or `APPDIR`),
 `--bindir <dir>` for `grove` (or `BINDIR`), `--no-open` to skip launching.

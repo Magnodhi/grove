@@ -16,6 +16,7 @@ GO_MIN="1.25"
 BINDIR="${BINDIR:-$HOME/.local/bin}"
 APPDIR="${APPDIR:-/Applications}"
 OPEN_AFTER=1
+RESTART_NEEDED=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -116,9 +117,28 @@ if [ "$OS" = "Darwin" ]; then
   step "Installing to $APPDIR"
   # Only quit a grove running from the copy being replaced. It asks before
   # quitting while panes are open, so give the user time to answer rather
-  # than killing their sessions.
-  running() { pgrep -qf "^$TARGET/Contents/MacOS/grove"; }
-  if running; then
+  # than killing their sessions. -a: macOS pgrep otherwise skips our own
+  # ancestors, which hides the grove whose pane is running this script.
+  running() { pgrep -aqf "^$TARGET/Contents/MacOS/grove"; }
+
+  # inside_grove: true when this script runs in a pane of that grove.
+  # Quitting it would kill this script mid-install, so install over it
+  # instead (the running process keeps its open files) and ask for a restart.
+  inside_grove() {
+    local p=$$ cmd
+    while [ "${p:-1}" -gt 1 ]; do
+      cmd="$(ps -o command= -p "$p" 2>/dev/null)" || return 1
+      case "$cmd" in "$TARGET/Contents/MacOS/grove"*) return 0 ;; esac
+      p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+    done
+    return 1
+  }
+
+  if inside_grove; then
+    echo "running inside grove from $TARGET; installing over it (restart grove afterwards)"
+    RESTART_NEEDED=1
+    OPEN_AFTER=0
+  elif running; then
     echo "asking running grove to quit (confirm in its window if asked)"
     osascript -e "quit app \"$TARGET\"" >/dev/null 2>&1 || true
     for _ in $(seq 1 60); do running || break; sleep 0.5; done
@@ -151,6 +171,11 @@ case ":$PATH:" in
   *":$BINDIR:"*) ;;
   *) echo "note: $BINDIR is not on your PATH; add it to use the \`grove\` command." ;;
 esac
+
+if [ "$OS" = "Darwin" ] && [ "$RESTART_NEEDED" -eq 1 ]; then
+  echo
+  echo "grove is still running the old version. Quit it (Cmd-Q) and reopen it to use $VERSION."
+fi
 
 if [ "$OS" = "Darwin" ] && [ "$OPEN_AFTER" -eq 1 ]; then
   open "$TARGET"
