@@ -528,7 +528,7 @@ func (a *App) Settings(path string) (SettingsFile, error) {
 		return SettingsFile{}, fmt.Errorf("%s is not a config file of this window", path)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil && !(path == configPath() && errors.Is(err, fs.ErrNotExist)) {
+	if err != nil && (path != configPath() || !errors.Is(err, fs.ErrNotExist)) {
 		return SettingsFile{}, err
 	}
 	var cfg Config

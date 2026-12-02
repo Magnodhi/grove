@@ -201,7 +201,7 @@ func createWorktree(r Repo, intention, branch, base string) (Workspace, error) {
 	// contain "/", so we must not treat those as remotes.
 	if remote, ref, ok := strings.Cut(base, "/"); ok && isRemote(repoPath, remote) {
 		if out, err := exec.Command("git", "-C", repoPath, "fetch", remote, ref).CombinedOutput(); err != nil {
-			return Workspace{}, fmt.Errorf("git fetch %s %s: %v: %s", remote, ref, err, strings.TrimSpace(string(out)))
+			return Workspace{}, fmt.Errorf("git fetch %s %s: %w: %s", remote, ref, err, strings.TrimSpace(string(out)))
 		}
 	}
 
@@ -216,7 +216,7 @@ func createWorktree(r Repo, intention, branch, base string) (Workspace, error) {
 		addArgs = []string{"-C", repoPath, "worktree", "add", "--no-track", "-b", branch, path, base}
 	}
 	if out, err := exec.Command("git", addArgs...).CombinedOutput(); err != nil {
-		return Workspace{}, fmt.Errorf("git worktree add: %v: %s", err, strings.TrimSpace(string(out)))
+		return Workspace{}, fmt.Errorf("git worktree add: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 
 	if remote != "" {
@@ -257,11 +257,11 @@ func upstreamRemote(repoPath, base string) string {
 func setUpstream(repoPath, branch, remote string) error {
 	if out, err := exec.Command("git", "-C", repoPath, "config",
 		"branch."+branch+".remote", remote).CombinedOutput(); err != nil {
-		return fmt.Errorf("git config branch.%s.remote: %v: %s", branch, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("git config branch.%s.remote: %w: %s", branch, err, strings.TrimSpace(string(out)))
 	}
 	if out, err := exec.Command("git", "-C", repoPath, "config",
 		"branch."+branch+".merge", "refs/heads/"+branch).CombinedOutput(); err != nil {
-		return fmt.Errorf("git config branch.%s.merge: %v: %s", branch, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("git config branch.%s.merge: %w: %s", branch, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -307,7 +307,7 @@ func checkoutWorktree(r Repo, branch, intention string) (Workspace, error) {
 			addArgs = []string{"worktree", "add", path, local}
 		} else {
 			if out, err := exec.Command("git", "-C", repoPath, "fetch", remote, ref).CombinedOutput(); err != nil {
-				return Workspace{}, fmt.Errorf("git fetch %s %s: %v: %s", remote, ref, err, strings.TrimSpace(string(out)))
+				return Workspace{}, fmt.Errorf("git fetch %s %s: %w: %s", remote, ref, err, strings.TrimSpace(string(out)))
 			}
 			addArgs = []string{"worktree", "add", "--track", "-b", local, path, branch}
 		}
@@ -315,7 +315,7 @@ func checkoutWorktree(r Repo, branch, intention string) (Workspace, error) {
 
 	args := append([]string{"-C", repoPath}, addArgs...)
 	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-		return Workspace{}, fmt.Errorf("git worktree add: %v: %s", err, strings.TrimSpace(string(out)))
+		return Workspace{}, fmt.Errorf("git worktree add: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return workspaceFor(r, realPath(path), local), nil
 }

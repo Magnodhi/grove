@@ -193,7 +193,7 @@ func removeCmd(args []string) {
 			fmt.Printf("removed %s; branch %s kept (unmerged)\n", name, found.Branch)
 			return
 		case err != nil:
-			fail(fmt.Errorf("removed %s but %v", name, err))
+			fail(fmt.Errorf("removed %s but %w", name, err))
 		default:
 			fmt.Printf("removed %s and branch %s\n", name, found.Branch)
 			return

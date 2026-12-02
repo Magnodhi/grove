@@ -1,28 +1,5 @@
-# grove repo-local config (.grove.toml).
-# panes: one command per pane (empty string = plain shell).
-
-# Command to open a worktree in an external terminal ("Open in Terminal",
-# 'grove open <name> -w'). {cmd} = a shell in the worktree, {dir} = its path:
-#   macOS: "open -na Ghostty --args --working-directory={dir}"
-#   Linux: "ghostty -e {cmd}"  "wezterm start -- {cmd}"  "kitty {cmd}"  "alacritty -e {cmd}"
-terminal = ""
-
-# Terminal font for the panes (defaults: system monospace, 13px).
-# font_family = "JetBrains Mono"
-# font_size   = 13
-
-# [[repo]] = auto-discover one workspace per git worktree.
 [[repo]]
-# path        = ""                          # defaults to this repo (this file's dir)
-prefix        = ""                          # optional name prefix
-panes         = ["claude", ""]              # first = left pane; rest = tabs in a right pane ("" = your shell)
-# New-worktree settings (used by New Worktree, cmd-N):
-worktree_root = ""                          # REQUIRED to create: dir for new worktrees, e.g. "~/code/myrepo-worktrees"
-base          = "origin/main"               # new branch start-point (fetched first)
-setup         = "scripts/bootstrap.sh"      # run in the shell pane after create
-
-# [[workspace]] = a manual one-off entry.
-# [[workspace]]
-# name   = "notes"
-# dir    = "~/notes"
-# panes  = [""]
+panes = ["claude", ""]
+base = "origin/main"
+setup = "scripts/bootstrap.sh"
+open_with = ["Visual Studio Code"]

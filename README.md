@@ -1,5 +1,7 @@
 # grove
 
+[![CI](https://github.com/Magnodhi/grove/actions/workflows/ci.yml/badge.svg)](https://github.com/Magnodhi/grove/actions/workflows/ci.yml)
+
 A **git-worktree switcher** with a GUI. `grove` lists your repo's worktrees,
 opens each one as terminal tabs (Claude Code on the left, your tools on the
 right), switches between them instantly, and creates new worktrees on the fly.
@@ -396,11 +398,10 @@ Quitting grove stops every pane, so it asks first while any are running.
 ## Development
 
 ```sh
-scripts/bootstrap.sh                     # frontend deps + frontend/dist, which the Go binary embeds
+scripts/bootstrap.sh                     # frontend deps + frontend/dist (the Go binary embeds it), git hooks
 GROVE_STATE_DIR=/tmp/grove-dev wails dev # live-reloading frontend + Go backend, beside your installed grove
 scripts/install.sh --no-open             # check/install prereqs, build with version=git-describe, install (see Install)
-go test ./... && (cd frontend && npm test)
-go vet ./... && gofmt -l .
+scripts/check.sh                         # every check (see Checks)
 ```
 
 On Linux add `-tags webkit2_41` to the `wails` and `go` commands (WebKitGTK 4.1).
@@ -418,6 +419,31 @@ The repo carries a Claude Code setup: `CLAUDE.md`, `.claude/settings.json`
 changed), and skills: `see-it` drives a throwaway window in a browser and
 screenshots it, `release` wraps `scripts/release.sh`.
 
+### Checks
+
+```sh
+scripts/check.sh        # everything (same as full)
+scripts/check.sh fast   # the quick set
+```
+
+`scripts/check.sh` is the one list of checks, run by the git hooks,
+`scripts/release.sh` and CI. `fast` runs gofmt, `go vet`, a gitleaks secret scan
+of the staged changes and the frontend type check. `full` adds a gitleaks scan of
+the whole history, the frontend build and tests, `npm audit`, the release script
+tests (macOS), golangci-lint (including gosec), `go test -race`, govulncheck and
+the Go build. The tools run through `go run module@version` at the versions
+pinned in the script, so nothing needs installing; the first run downloads them.
+Lint settings, and the reason for each exclusion, are in `.golangci.yml`.
+
+`scripts/bootstrap.sh` sets `core.hooksPath` to `.githooks`, which covers every
+worktree of the clone: `pre-commit` runs `check.sh fast` and `pre-push` runs
+`check.sh full`. Pass `--no-verify` to `git commit` or `git push` to skip them.
+
+CI (`.github/workflows/ci.yml`) runs `check.sh full` on macOS and Linux for every
+push to `main` and every pull request, and weekly to catch newly published
+vulnerabilities. Dependabot proposes Go, npm and Actions updates weekly, once a
+release is at least 7 days old.
+
 ## Releasing
 
 ```sh
@@ -428,7 +454,7 @@ Run it on a Mac from a clean `main` in sync with `origin/main`, with `gh` logged
 in, the `wails3` CLI (`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`,
 which builds the DMG) and `MAGNODHI_SIGN_IDENTITY` set (see Signing identity
 below). It checks the tag `v0.2.0` is new and higher than the last release, runs
-the script, frontend and Go tests, writes the version into `wails.json`, builds
+`scripts/check.sh full`, writes the version into `wails.json`, builds
 the universal app, signs it with that identity and the hardened runtime, writes
 `grove-darwin-universal.zip` and `grove-0.2.0.dmg`, and mounts the DMG to check
 the app is signed by that identity, universal and the right version. It prints

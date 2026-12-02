@@ -5,7 +5,7 @@
 #
 # Run on macOS from a clean `main` that matches origin/main, with
 # MAGNODHI_SIGN_IDENTITY set to a code-signing identity in your Keychain. Runs
-# the script, frontend and Go tests, writes the version into wails.json, builds
+# scripts/check.sh full, writes the version into wails.json, builds
 # the universal app, signs it with the hardened runtime, writes the zip and DMG,
 # checks the DMG and prints its SHA-256. Then commits "chore: release vX.Y.Z",
 # tags vX.Y.Z, pushes both and creates the GitHub Release with the DMG and zip;
@@ -64,12 +64,9 @@ latest="$(latest_tag_version)"
 version_gt "$VERSION" "$latest" || fail "$VERSION is not greater than latest release $latest"
 echo "releasing $VERSION (latest release: ${latest:-none})"
 
-step "Running tests"
-bash scripts/release-lib_test.sh >/dev/null || fail "tests failed (scripts/release-lib_test.sh)"
-# The Go binary embeds frontend/dist, so the frontend is built before Go tests.
-(cd frontend && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null && npm test >/dev/null) || fail "tests failed (frontend)"
-go vet ./... || fail "go vet failed"
-go test ./... || fail "tests failed (go test)"
+step "Running checks"
+(cd frontend && npm ci --no-audit --no-fund >/dev/null) || fail "npm ci failed"
+scripts/check.sh full || fail "checks failed (scripts/check.sh full)"
 
 # From here the version is stamped into wails.json. On any exit before the
 # push: put wails.json back from HEAD (staged or not) until the release commit

@@ -248,7 +248,7 @@ func (s *sessions) start(id string, cols, rows int) error {
 	if !ok {
 		return fmt.Errorf("no pane %s", id)
 	}
-	size := &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}
+	size := &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)} //nolint:gosec // G115: an xterm size, nowhere near 65535
 	if p.f != nil {
 		return pty.Setsize(p.f, size)
 	}

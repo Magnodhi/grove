@@ -66,7 +66,7 @@ func secretSet(account, secret string) error {
 		cmd := exec.Command("secret-tool", "store", "--label=grove Linear key", "service", secretService, "account", account)
 		cmd.Stdin = strings.NewReader(secret)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("saving to the keyring: %v: %s", err, strings.TrimSpace(string(out)))
+			return fmt.Errorf("saving to the keyring: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}
@@ -87,7 +87,7 @@ func secretDelete(account string) error {
 			return errNoSecretTool
 		}
 		if out, err := exec.Command("secret-tool", "clear", "service", secretService, "account", account).CombinedOutput(); err != nil {
-			return fmt.Errorf("removing from the keyring: %v: %s", err, strings.TrimSpace(string(out)))
+			return fmt.Errorf("removing from the keyring: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}

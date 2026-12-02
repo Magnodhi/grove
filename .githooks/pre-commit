@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Enabled by scripts/bootstrap.sh (core.hooksPath). Skip with --no-verify.
+exec "$(git rev-parse --show-toplevel)/scripts/check.sh" fast

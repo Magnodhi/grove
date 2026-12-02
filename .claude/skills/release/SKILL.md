@@ -7,7 +7,8 @@ argument-hint: <version, e.g. 0.2.0>
 
 # Release grove $ARGUMENTS
 
-`scripts/release.sh` is the only way to release (README "Releasing"). It tests,
+`scripts/release.sh` is the only way to release (README "Releasing"). It runs
+`scripts/check.sh full`,
 writes the version into `wails.json`, builds, signs and checks the DMG, then
 commits, tags, pushes `main` with the tag and publishes the GitHub Release.
 Publishing starts the workflow that adds the Linux builds and updates the

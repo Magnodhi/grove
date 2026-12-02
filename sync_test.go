@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -549,7 +550,7 @@ func TestForcePushRefusesFetchedButUnseenCommits(t *testing.T) {
 	otherCommitT(t, origin, "o.txt", "o")
 	gitT(t, clone, "fetch", "-q") // a background fetch: the lease alone now passes
 	gitT(t, dir, "commit", "-q", "--amend", "-m", "amended")
-	if err := pushUpdate(dir, "feat", "origin/trunk", "force"); err != errStaleLease {
+	if err := pushUpdate(dir, "feat", "origin/trunk", "force"); !errors.Is(err, errStaleLease) {
 		t.Errorf("want stale lease, got %v", err)
 	}
 }

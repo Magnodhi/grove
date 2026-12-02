@@ -1,36 +1,45 @@
 name: CI
 
+# scripts/check.sh is the one definition of the checks; CI runs it on both
+# platforms grove ships for. The weekly run catches newly published
+# vulnerabilities (govulncheck, npm audit) between pushes.
+
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
+  check:
     strategy:
+      fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            tags: ""
-          - os: ubuntu-latest
-            tags: webkit2_41
+        os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # check.sh runs gitleaks over the whole history
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
-      # The Go binary embeds frontend/dist, so build it before any Go step.
-      - run: npm ci && npm run build && npm test
+      - run: npm ci
         working-directory: frontend
-      - if: runner.os == 'macOS'
-        run: bash scripts/release-lib_test.sh
-      - run: go vet -tags "${{ matrix.tags }}" ./...
-      # A hung test dumps its goroutines after 5m instead of holding the runner for hours.
-      - run: go test -timeout 5m -tags "${{ matrix.tags }}" ./...
-      - run: go build -tags "desktop,production,${{ matrix.tags }}" ./...
+      - run: scripts/check.sh full

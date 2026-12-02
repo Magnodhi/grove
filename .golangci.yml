@@ -1,0 +1,42 @@
+version: "2"
+
+linters:
+  enable:
+    - errorlint
+    - gosec
+    - misspell
+  settings:
+    gosec:
+      excludes:
+        # grove's job is running git, the user's shell and the commands in
+        # their .grove.toml, so subprocesses take variables by design.
+        - G204
+        - G702
+        # Paths come from the user's own config, worktrees and state dir.
+        - G304
+        - G703
+        - G704
+        # What grove writes (.grove.toml, ~/.claude/settings.json, saved repos,
+        # worktree dirs) is ordinary user config, not secrets: same modes as
+        # the files beside it. The Linear key lives in the Keychain.
+        - G301
+        - G306
+    staticcheck:
+      checks:
+        - all
+        # Error strings are shown to the user as written.
+        - -ST1005
+        # Stylistic checks that predate this config; not worth the churn.
+        - -ST1000
+        - -ST1003
+        - -ST1020
+        - -ST1021
+        - -ST1022
+  exclusions:
+    presets:
+      # Unchecked Close/Flush/Setenv and friends where the error has nowhere useful to go.
+      - std-error-handling
+    rules:
+      # Tests use loose permissions in temp dirs and read fixtures by path.
+      - path: _test\.go
+        linters: [gosec, errcheck]
