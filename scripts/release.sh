@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Checks, versions and tags a grove release; the release workflow publishes it.
+# Builds, signs and publishes a grove release on GitHub.
 #
 # Usage: scripts/release.sh <X.Y.Z> [--dry-run]
 #
-# Run from a clean `main` that matches origin/main. Runs the script, frontend
-# and Go tests, writes the version into wails.json, builds the universal macOS
-# app and packages and checks it exactly as the release workflow will. Then
-# commits "chore: release vX.Y.Z", tags vX.Y.Z and pushes both together; the
-# tag starts the workflow that publishes the DMG, zip, Linux builds and the
-# Homebrew cask. --dry-run stops after the DMG check and commits, tags and
-# pushes nothing.
+# Run on macOS from a clean `main` that matches origin/main, with
+# MAGNODHI_SIGN_IDENTITY set to a code-signing identity in your Keychain. Runs
+# the script, frontend and Go tests, writes the version into wails.json, builds
+# the universal app, signs it with the hardened runtime, writes the zip and DMG,
+# checks the DMG and prints its SHA-256. Then commits "chore: release vX.Y.Z",
+# tags vX.Y.Z, pushes both and creates the GitHub Release with the DMG and zip;
+# publishing it starts the workflow that adds the Linux builds and updates the
+# Homebrew cask. --dry-run stops after the DMG check and commits, tags, pushes
+# and publishes nothing.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +24,7 @@ WAILS_JSON="wails.json"
 step() { printf '\n==> %s\n' "$1"; }
 fail() { echo "error: $1" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
 
 VERSION=""
 DRY_RUN=0
@@ -45,6 +47,11 @@ step "Checking release $TAG"
 have wails || fail "wails is not installed (go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0)"
 have npm || fail "npm is not installed"
 have go || fail "go is not installed"
+have wails3 || fail "wails3 is not installed (go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0); it builds the DMG"
+have gh || fail "gh is not installed"
+gh auth status >/dev/null 2>&1 || fail "gh is not logged in (run: gh auth login)"
+[ -n "${MAGNODHI_SIGN_IDENTITY:-}" ] || fail "set MAGNODHI_SIGN_IDENTITY to your code-signing identity (see README \"Signing identity\")"
+security find-identity -v -p codesigning | grep -qF "\"$MAGNODHI_SIGN_IDENTITY\"" || fail "no valid code-signing identity named \"$MAGNODHI_SIGN_IDENTITY\""
 [ -z "$(git status --porcelain)" ] || fail "working tree is not clean"
 branch="$(git rev-parse --abbrev-ref HEAD)"
 [ "$branch" = "main" ] || fail "not on main (on $branch)"
@@ -92,11 +99,16 @@ CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0" \
   wails build -platform darwin/universal -clean -ldflags "-s -w -X main.version=$VERSION"
 
 step "Packaging and checking"
-scripts/package-macos.sh "$VERSION" || fail "packaging failed"
+DMG="$(dmg_name "$VERSION")"
+package_macos "$VERSION" "$MAGNODHI_SIGN_IDENTITY" || fail "packaging failed"
+problem="$(verify_dmg "$DMG" "$VERSION" "$MAGNODHI_SIGN_IDENTITY")" || fail "DMG check failed: $problem"
+echo "verified $DMG: signed by $MAGNODHI_SIGN_IDENTITY (hardened runtime), universal, version $VERSION"
+SHA256="$(sha256_of "$DMG")" || fail "could not checksum $DMG"
+echo "sha256 $SHA256"
 
 if [ "$DRY_RUN" = 1 ]; then
   echo
-  echo "dry run: $(dmg_name "$VERSION") built and verified; nothing committed, tagged or pushed"
+  echo "dry run: $DMG and $ZIP built and verified; nothing committed, tagged, pushed or published"
   exit 0
 fi
 
@@ -113,8 +125,19 @@ step "Pushing main and $TAG"
 git push --atomic origin main "$TAG" || fail "push failed"
 PUSHED=1
 
-echo
-echo "pushed $TAG; the release workflow now builds and publishes it."
-if have gh; then
-  echo "watch it with: gh run watch \$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+step "Publishing GitHub Release $TAG"
+notes="$(mktemp)"
+sed -e "s/{{VERSION}}/$VERSION/g" -e "s/{{SHA256}}/$SHA256/g" scripts/release-notes.md > "$notes"
+publish=(gh release create "$TAG" "$DMG" "$ZIP" --verify-tag --title "grove $TAG" --notes-file "$notes" --generate-notes)
+if ! "${publish[@]}"; then
+  echo >&2
+  echo "tag $TAG is pushed but the release failed. Retry with:" >&2
+  printf ' %q' "${publish[@]}" >&2
+  echo >&2
+  exit 1
 fi
+
+echo
+echo "released: $(gh release view "$TAG" --json url -q .url)"
+echo "the release workflow now adds the Linux builds and updates Homebrew:"
+echo "  gh run watch \$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId')"

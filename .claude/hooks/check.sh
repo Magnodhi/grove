@@ -18,7 +18,7 @@ changed="$( { git diff --name-only HEAD; git ls-files --others --exclude-standar
 fail=""
 if grep -q '\.go$' <<<"$changed" && command -v go >/dev/null; then
   if [ ! -f frontend/dist/index.html ]; then
-    fail+=$'frontend/dist is missing, so Go cannot build: run `make frontend` first.\n'
+    fail+=$'frontend/dist is missing, so Go cannot build: run `scripts/bootstrap.sh` first.\n'
   else
     tags=""
     [ "$(uname)" = Linux ] && tags="-tags webkit2_41"

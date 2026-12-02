@@ -9,6 +9,6 @@
 .claude/settings.local.json
 .superpowers/
 
-# Release artefacts (scripts/package-macos.sh)
+# Release artefacts (scripts/release.sh)
 /grove-*.dmg
 /grove-darwin-universal.zip

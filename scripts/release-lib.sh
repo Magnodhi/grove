@@ -1,4 +1,4 @@
-# Helpers for scripts/release.sh and scripts/package-macos.sh. Sourced, not
+# Helpers for scripts/release.sh. Sourced, not
 # run; the caller sets shell options. macOS bash 3.2 compatible.
 
 # normalize_version <arg>: prints X.Y.Z, accepting one leading "v". Fails otherwise.
@@ -55,35 +55,40 @@ stamp_version() {
   [ "$(plutil -extract info.productVersion raw "$file" 2>/dev/null)" = "$v" ]
 }
 
+# sha256_of <file>: prints the lowercase hex SHA-256 digest of the file, nothing else.
+sha256_of() {
+  [ -f "$1" ] || return 1
+  shasum -a 256 "$1" | awk '{print $1}'
+}
+
 APP="build/bin/grove.app"
 ZIP="grove-darwin-universal.zip"
 
 # dmg_name <version>: the DMG file name for a release.
 dmg_name() { printf 'grove-%s.dmg\n' "$1"; }
 
-# package_macos <version>: ad-hoc signs build/bin/grove.app, then writes
-# grove-darwin-universal.zip (for the Homebrew cask) and grove-<version>.dmg
-# (the app beside an Applications link) in the current directory.
+# package_macos <version> <identity>: signs build/bin/grove.app with the
+# hardened runtime as <identity>, then writes grove-darwin-universal.zip (for
+# the Homebrew cask) and grove-<version>.dmg in the current directory. The DMG
+# comes from `wails3 tool package`, as freeboard's does: the app beside an
+# Applications link in a sized Finder window, with grove's icon on the volume.
 package_macos() {
-  local v="$1" stage dmg
+  local v="$1" identity="$2" dmg
   dmg="$(dmg_name "$v")"
   [ -d "$APP" ] || { echo "no $APP; build it first" >&2; return 1; }
-  codesign --force --deep --sign - "$APP" || return 1
-  rm -f "$ZIP" "$dmg"
+  codesign --force --deep --options runtime --sign "$identity" "$APP" || return 1
+  rm -f "$ZIP" "$dmg" build/bin/grove.dmg
   ditto -c -k --keepParent "$APP" "$ZIP" || return 1
-  stage="$(mktemp -d)"
-  ditto "$APP" "$stage/grove.app" || { rm -rf "$stage"; return 1; }
-  ln -s /Applications "$stage/Applications"
-  hdiutil create -quiet -volname "grove $v" -srcfolder "$stage" -ov -format UDZO "$dmg"
-  local rc=$?
-  rm -rf "$stage"
-  return $rc
+  wails3 tool package --format dmg --name grove --out build/bin \
+    --volume-icon "$APP/Contents/Resources/iconfile.icns" || return 1
+  mv build/bin/grove.dmg "$dmg"
 }
 
-# verify_dmg <dmg> <version>: the DMG is sound and holds a signed universal
-# grove.app with that version. Prints the problem and fails otherwise.
+# verify_dmg <dmg> <version> <identity>: the DMG is sound and holds a universal
+# grove.app with that version, signed by <identity> with the hardened runtime.
+# Prints the problem and fails otherwise.
 verify_dmg() {
-  local dmg="$1" want="$2" mnt app got archs problem=""
+  local dmg="$1" want="$2" identity="$3" mnt app got archs info problem=""
   hdiutil verify -quiet "$dmg" || { echo "hdiutil verify failed"; return 1; }
   mnt="$(mktemp -d)"
   hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "$dmg" || { rmdir "$mnt"; echo "could not mount"; return 1; }
@@ -94,6 +99,10 @@ verify_dmg() {
     problem="no Applications link inside"
   elif ! codesign --verify --deep --strict "$app" 2>/dev/null; then
     problem="app inside is not validly signed"
+  elif ! info="$(codesign -dv --verbose=2 "$app" 2>&1)" \
+    || ! printf '%s\n' "$info" | grep -Eq 'flags=.*runtime' \
+    || ! printf '%s\n' "$info" | grep -qxF "Authority=$identity"; then
+    problem="app inside is not signed with the hardened runtime by $identity"
   else
     got="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
     archs="$(lipo -archs "$app/Contents/MacOS/grove")"

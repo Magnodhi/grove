@@ -65,6 +65,11 @@ norm() { grep -v '"productVersion"' "$1"; }
 assert_eq "stamp touches only the version line" "" "$(diff <(norm "$ROOT/wails.json") <(norm "$w"))"
 assert_fails "stamp rejects a file without info.productName" stamp_version 1.0.0 /dev/null
 
+# sha256_of
+f="$tmp/hello.txt"; printf 'hello\n' > "$f"
+assert_eq "sha256 of hello" "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03" "$(sha256_of "$f")"
+assert_fails "sha256 of missing file" sha256_of "$tmp/missing"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failed\n' "$failures"
   exit 1
